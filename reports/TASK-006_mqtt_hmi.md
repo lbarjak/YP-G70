@@ -8,7 +8,8 @@
 - **Broker:** existing, `192.168.1.118:1883`, no credentials (unchanged)
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/mqtt-hmi` (from `feature/mqtt-probe`, not merged)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `5ceb3c1` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 ## 1. Objective
 
