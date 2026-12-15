@@ -7,7 +7,8 @@
 - **Device:** Samsung YP-G70 (Galaxy S WiFi 5.0), Android 2.3.6, Linux 2.6.35.7
 - **Repository:** `~/YP-G70` — https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/initial-assessment`
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `74df02e` (the commit that introduced this report; the follow-up
+  commit only replaces this placeholder with the identifier)
 
 ## 1. Objective
 
