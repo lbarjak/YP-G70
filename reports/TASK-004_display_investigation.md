@@ -7,7 +7,8 @@
 - **Device:** Samsung YP-G70 (Galaxy S WiFi 5.0), Android 2.3.6, Linux 2.6.35.7
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/display-investigation` (from `feature/touch-decoder-fix`, not merged)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `61c1d5d` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 Baseline: TASK-003 is complete and physically validated; the human validation
 record is in `reports/TASK-003_validation_addendum.md`.
