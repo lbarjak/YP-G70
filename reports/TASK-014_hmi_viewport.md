@@ -7,7 +7,8 @@
 - **Device:** Samsung YP-G70, `GINGERBREAD.XXKPL`, 480×800 panel, kernel 2.6.35.7
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/hmi-viewport` (from `feature/kexec-research`, **not merged**)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `5665a51` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 ## 1. Objective and what this task decided
 
