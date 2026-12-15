@@ -67,7 +67,7 @@ the agent can do.
 
 | Path | Kind | Status for this unit |
 |---|---|---|
-| zergRush (CVE-2011-3874) | temporary, exploit, no flashing | **very likely closed.** CVE covers 2.3.x up to 2.3.6 upstream, but Samsung patched it in their 2.3.6 builds; the exploit is reported failing on a sibling device with this exact kernel (`revolutionary/zergRush` issue #2: YP-GB70D, 2.3.6, 2.6.35.7 → "Hellions with BLUE flames"). Not tested here. |
+| zergRush (CVE-2011-3874) | temporary, exploit, no flashing | **closed — verified statically (TASK-009).** The shipped `/system/lib/libsysutils.so` on this XXKPL build contains the upstream `qlimit` and `argc` guards and the `"Command too long"` message; AOSP `android-2.3.6_r1` has neither. `vold` links that library, so the exploit's argument spray cannot overflow. No exploit was executed. |
 | GingerBreak (CVE-2011-1823) | temporary, exploit | **closed.** Fixed in 2.3.4; this is 2.3.6. |
 | SuperOneClick (zergRush front-end) | temporary, exploit | inherits zergRush's fate |
 | Odin flash of a CWM kernel (e.g. `YP-G70-Kernel-r14.tar` for international) | **persistent**, replaces the kernel | the documented 2.3.6 route in community guides; needs download mode + Odin + a signed-by-nobody kernel from a mirror |
@@ -84,9 +84,11 @@ Two community-documented entry methods exist for this family, and they disagree:
 
 - **Volume Down + Power** until the yellow triangle appears ("Downloading...").
 - **Power off, hold Volume Down, then plug in USB.**
+- **Volume Down + Home + Power** (reported on frandroid for this family, 2012).
 
-Both are reported working across variants; neither was tested here (boot-mode
-entry is outside this task). If the panel shows `Phone -- ! -- PC`, the unbrick
+All three are reported working across variants; none was tested here (boot-mode
+entry is outside this task), which is exactly why the entry method must be
+confirmed on the unit before anything is flashed. If the panel shows `Phone -- ! -- PC`, the unbrick
 guides state this *is* download mode with a blank-panel rendering, not a hard brick.
 
 Recovery: stock 3e recovery accepts only Samsung-signed update packages; CWM
