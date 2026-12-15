@@ -7,7 +7,8 @@
 - **Device:** Samsung YP-G70, Android 2.3.6 (API 10), Linux 2.6.35.7, `armeabi-v7a`
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/display-stabilization` (from `feature/mqtt-hmi`, **not merged**)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `297ea96` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 ## 1. Objective
 
