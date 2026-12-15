@@ -115,6 +115,14 @@ at a bounded rate. Costs, page handling and the measured Android takeover are in
     make run-stab SHADOW=0            # legacy direct mode
     make stop-stab
 
+## Root, variants and recovery
+
+Rooting is not assumed and not attempted. The device is an 8 GB international
+YP-G70 on the official XXKPL 2.3.6 build; the exploit routes are almost certainly
+patched in that build, and root would not buy display ownership in any case.
+Identity, variants, download mode, firmware provenance and the approval-gated plan
+are in `docs/root-and-recovery.md` and `reports/TASK-008_root_research.md`.
+
 ## Development environment
 
 - Ubuntu 26.04

@@ -17,6 +17,10 @@ writes, measure what that costs, and state plainly what it does **not** fix.
 Display ownership is unresolved; this task is a mitigation study, not a
 takeover.
 
+Owner validation recorded afterwards (TASK-008): `reports/TASK-007_validation_addendum.md`
+— the gate is now **closed** and the HMI shadow path was validated by the owner
+(eight toggles, zero timeouts, shadow at 5 Hz, clean exit).
+
 ## 2. Safety gate
 
 TASK-007 requires owner confirmation that real PLC MQTT command input is
