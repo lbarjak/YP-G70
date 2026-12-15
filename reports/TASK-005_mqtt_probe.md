@@ -8,7 +8,8 @@
 - **Broker:** existing, `192.168.1.118:1883`, assumed plain MQTT, no credentials
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/mqtt-probe` (from `feature/display-investigation`, not merged)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `79912ee` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 ## 1. Objective
 
