@@ -1,0 +1,18 @@
+# Compiled test programs
+/hello
+/draw
+/mmap_test
+
+# Generated files
+*.raw
+/framebuffer.png
+*.o
+*.elf
+
+# Build directories
+/build/
+
+# Local configuration and secrets
+.env
+.env.*
+.venv/
