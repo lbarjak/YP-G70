@@ -102,6 +102,19 @@ Topics live under `ypg70/test/hmi/<session>/{set,state,availability}`; controls
 stay disabled until a fresh confirmed state arrives; no command is ever replayed.
 See `docs/hmi.md`.
 
+## Display behaviour
+
+The panel is owned by the Android compositor, which keeps drawing over whatever
+a native app puts into fb0. The framebuffer port writes either directly (default)
+or, with `--display shadow`, through a coherent full-frame shadow buffer presented
+at a bounded rate. Costs, page handling and the measured Android takeover are in
+`docs/display.md`.
+
+    make stab && make deploy-stab
+    make run-stab SECONDS=15          # shadow mode, bounded runtime
+    make run-stab SHADOW=0            # legacy direct mode
+    make stop-stab
+
 ## Development environment
 
 - Ubuntu 26.04

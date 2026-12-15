@@ -49,8 +49,15 @@ MQTT_OBJ   := $(OBJDIR)/third_party/mqtt-c/src/mqtt.o
 SIM        := $(BUILD)/mqtt_relay_sim
 REMOTE_HMI := $(REMOTE_DIR)/mqtt_hmi
 
+# ---- display stabilization harness (TASK-007) -----------------------------
+STAB_SRCS  := apps/display_stab/main.c
+STAB_APP   := $(BUILD)/display_stab
+STAB_OBJS  := $(patsubst %.c,$(OBJDIR)/%.o,$(STAB_SRCS))
+PAGE_OBJ   := $(OBJDIR)/src/fbdev_page.o
+REMOTE_STAB := $(REMOTE_DIR)/display_stab
+
 .PHONY: all build test fetch-lvgl tools deploy run run-timed stop verify stats png clean distclean help \
-        hmi sim deploy-hmi run-hmi stop-hmi
+        hmi sim deploy-hmi run-hmi stop-hmi stab deploy-stab run-stab stop-stab
 
 all: build
 
@@ -68,6 +75,10 @@ help:
 	@echo "make deploy-hmi   - push the HMI to $(REMOTE_DIR)"
 	@echo "make run-hmi      - run the HMI on the device (Ctrl-C = clean exit)"
 	@echo "make stop-hmi     - ADB emergency stop of the HMI"
+	@echo "make stab         - build the display stabilization harness (static ARM)"
+	@echo "make deploy-stab  - push the harness to $(REMOTE_DIR)"
+	@echo "make run-stab     - run the harness (SHADOW=0 for direct mode, HZ=5 for 5 Hz)"
+	@echo "make stop-stab    - ADB emergency stop of the harness"
 	@echo "make verify       - build, deploy, run $(RUN_SECONDS)s, read the framebuffer back,"
 	@echo "                    print pixel statistics and write build/frame.png"
 	@echo "make clean        - remove build artefacts (keeps third_party/)"
@@ -87,9 +98,9 @@ build:
 	@$(MAKE) --no-print-directory $(APP) $(FBDUMP)
 	@echo "built: $(APP) ($$(stat -c%s $(APP)) bytes), $(FBDUMP)"
 
-$(APP): $(OBJS)
+$(APP): $(OBJS) $(PAGE_OBJ)
 	@printf "link: %s\n" "$@"
-	@$(CC) $(ARCH) $(OPT) $(LINKFLAGS) -o $@ $(OBJS) -lm
+	@$(CC) $(ARCH) $(OPT) $(LINKFLAGS) -o $@ $(OBJS) $(PAGE_OBJ) -lm
 	$(STRIP) --strip-unneeded $@ 2>/dev/null || true
 	@echo "app: $$(stat -c%s $@) bytes"
 
@@ -100,12 +111,48 @@ third_party/mqtt-c/include/mqtt.h:
 $(MQTT_OBJ): third_party/mqtt-c/src/mqtt.c third_party/mqtt-c/include/mqtt.h
 hmi: $(HMI_APP)
 
-$(HMI_APP): $(HMI_OBJS) $(SHARED_OBJS) $(LVGL_OBJS) $(MQTT_OBJ)
+$(HMI_APP): $(HMI_OBJS) $(SHARED_OBJS) $(PAGE_OBJ) $(LVGL_OBJS) $(MQTT_OBJ)
 	@printf "link: %s\n" "$@"
-	@$(CC) $(ARCH) $(OPT) $(LINKFLAGS) -o $@ $(HMI_OBJS) $(SHARED_OBJS) $(LVGL_OBJS) \
-	    $(MQTT_OBJ) -lpthread -lm
+	@$(CC) $(ARCH) $(OPT) $(LINKFLAGS) -o $@ $(HMI_OBJS) $(SHARED_OBJS) $(PAGE_OBJ) \
+	    $(LVGL_OBJS) $(MQTT_OBJ) -lpthread -lm
 	$(STRIP) --strip-unneeded $@ 2>/dev/null || true
 	@echo "hmi: $$(stat -c%s $@) bytes"
+
+# Display stabilization harness: shares the ports and LVGL, no network, no input.
+stab: $(STAB_APP)
+
+$(STAB_APP): $(STAB_OBJS) $(SHARED_OBJS) $(LVGL_OBJS) $(PAGE_OBJ)
+	@printf "link: %s\n" "$@"
+	@$(CC) $(ARCH) $(OPT) $(LINKFLAGS) -o $@ $(STAB_OBJS) $(SHARED_OBJS) $(PAGE_OBJ) \
+	    $(LVGL_OBJS) -lm
+	$(STRIP) --strip-unneeded $@ 2>/dev/null || true
+	@echo "stab: $$(stat -c%s $@) bytes"
+
+$(OBJDIR)/apps/display_stab/%.o: apps/display_stab/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(ARCH) $(OPT) $(WARN) $(LINKFLAGS) $(INCLUDES) -c $< -o $@
+
+$(PAGE_OBJ): src/fbdev_page.c src/fbdev_page.h
+	@mkdir -p $(dir $@)
+	$(CC) $(ARCH) $(OPT) $(WARN) $(LINKFLAGS) $(INCLUDES) -c $< -o $@
+
+deploy-stab: stab
+	$(ADB) push $(STAB_APP) $(REMOTE_STAB)
+	$(ADB) shell chmod 755 $(REMOTE_STAB)
+
+# SHADOW=0 -> legacy direct mode, HZ=5 -> 5 Hz presenter, SECONDS=N -> runtime.
+run-stab: deploy-stab
+	@args="--seconds $(SECONDS)"; \
+	if [ "$(SHADOW)" = "0" ]; then args="$$args --mode direct"; fi; \
+	if [ -n "$(HZ)" ]; then args="$$args --refresh $(HZ)"; fi; \
+	echo "running: $(REMOTE_STAB) $$args"; \
+	$(ADB) shell $(REMOTE_STAB) $$args
+
+stop-stab:
+	@pid=$$($(ADB) shell cat /data/local/tmp/display_stab.pid 2>/dev/null | tr -d '\r\n'); \
+	if [ -n "$$pid" ]; then echo "stopping display_stab pid $$pid"; \
+	    $(ADB) shell kill -15 $$pid || echo "stale pid file?"; \
+	else echo "no display_stab pid file"; fi
 
 $(OBJDIR)/apps/hmi/%.o: apps/hmi/%.c
 	@mkdir -p $(dir $@)
@@ -147,16 +194,25 @@ $(OBJDIR)/%.o: %.c
 HOSTCC   := gcc
 TEST_BIN := $(BUILD)/test_evdev_decode
 HMI_TEST := $(BUILD)/test_hmi_model
+PAGE_TEST := $(BUILD)/test_fbdev_page
 
 $(TEST_BIN): tests/host/test_evdev_decode.c src/evdev_decode.c src/evdev_decode.h
 	@mkdir -p $(BUILD)
 	@printf "host test build: %s\n" "$@"
 	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Isrc -o $@ tests/host/test_evdev_decode.c src/evdev_decode.c
 
-test: $(TEST_BIN) $(HMI_TEST)
+test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST)
 	@$(TEST_BIN)
 	@echo
 	@$(HMI_TEST)
+	@echo
+	@$(PAGE_TEST)
+
+# Framebuffer page arithmetic: pure functions, real device geometry.
+$(PAGE_TEST): tests/host/test_fbdev_page.c src/fbdev_page.c src/fbdev_page.h
+	@mkdir -p $(BUILD)
+	@printf "host test build: %s\n" "$@"
+	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Isrc -o $@ tests/host/test_fbdev_page.c src/fbdev_page.c
 
 # HMI state model: pure logic, no LVGL, no sockets.
 $(HMI_TEST): tests/host/test_hmi_model.c apps/hmi/hmi_model.c apps/hmi/hmi_model.h
@@ -175,6 +231,7 @@ $(OBJDIR)/src/main.o $(OBJDIR)/src/fbdev_port.o $(OBJDIR)/src/evdev_port.o \
 $(OBJDIR)/src/evdev_decode.o $(OBJDIR)/src/evdev_replay.o: config/lv_conf.h third_party/lvgl/lv_version.h
 
 $(HMI_OBJS): config/lv_conf.h third_party/lvgl/lv_version.h apps/hmi/hmi_model.h apps/hmi/hmi_net.h
+$(STAB_OBJS): config/lv_conf.h third_party/lvgl/lv_version.h src/fbdev_port.h src/fbdev_page.h
 
 deploy: build
 	$(ADB) push $(APP) $(REMOTE_APP)

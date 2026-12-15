@@ -25,7 +25,8 @@ tests/
 │   └── hmi_switch_tap_generated.txt           synthesized, taps the HMI switch
 └── host/                runs on the development host, not on the device
     ├── test_evdev_decode.c   decoder: trace replay, queue, BTN_TOUCH paths
-    └── test_hmi_model.c      relay HMI state machine and payload parsing
+    ├── test_hmi_model.c      relay HMI state machine and payload parsing
+    └── test_fbdev_page.c     framebuffer page arithmetic, clipping, row copy
 ```
 
 ## Why the freestanding sources are symlinks
@@ -61,6 +62,14 @@ $ make -C tests/freestanding/hello && make -C tests/freestanding/draw \
   dependency. See `docs/mqtt.md`.
 - The host test needs the repository root as the working directory: it opens
   `tests/traces/...` by relative path (`make test` does this correctly).
+
+## Framebuffer page tests
+
+`test_fbdev_page.c` covers the arithmetic that decides *where* a pixel goes:
+page selection by `yoffset` (including refusal of half pages and out-of-range
+offsets), rectangle clipping, and row copies with explicit strides. It uses the
+device's real geometry (480x800 visible, 480x1600 virtual, stride 1920) and runs
+on the host, without a framebuffer.
 
 ## HMI tests
 

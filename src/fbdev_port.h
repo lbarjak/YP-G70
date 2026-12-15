@@ -4,6 +4,23 @@
  * pixel format and the memory length. The only value that is configured (not
  * hard-coded into the logic) is the device node, which defaults to
  * /dev/graphics/fb0 because this Android image has no /dev/fb0 at all.
+ *
+ * Two write strategies (TASK-007):
+ *
+ *   FBDEV_MODE_DIRECT  legacy behaviour: every LVGL flush copies its area
+ *                      straight into the framebuffer page that is on screen.
+ *                      Cheap, but a frame can be half old and half new, and it
+ *                      cannot tell a coherent frame from mixed content.
+ *
+ *   FBDEV_MODE_SHADOW  opt-in: LVGL flushes composite into a full-frame shadow
+ *                      buffer owned by the application, and a bounded-rate
+ *                      presenter copies the whole frame into the page that is
+ *                      actually displayed (yoffset is read from the driver).
+ *                      Every frame on the panel is coherent; the cost is one
+ *                      full 480x800 copy per presented frame and 1.5 MB of RAM.
+ *
+ * Neither mode negotiates display ownership with Android - see
+ * reports/TASK-007_display_stabilization.md.
  */
 #ifndef FBDEV_PORT_H
 #define FBDEV_PORT_H
@@ -11,6 +28,11 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "lvgl.h"
+
+enum fbdev_mode {
+    FBDEV_MODE_DIRECT = 0,
+    FBDEV_MODE_SHADOW = 1
+};
 
 struct fbdev_port {
     int fd;
@@ -26,6 +48,29 @@ struct fbdev_port {
     char fix_id[16];
 
     lv_display_t *disp;
+
+    /* --- TASK-007 display stabilization ---------------------------------- */
+    int mode;
+    uint32_t refresh_hz;       /* 0 = present as soon as something changed   */
+    uint8_t *shadow;           /* full frame, xres*yres*4, FBDEV_MODE_SHADOW */
+    size_t shadow_bytes;
+    volatile int shadow_dirty;
+    int64_t last_present_us;
+
+    uint32_t pages;            /* yres_virtual / yres, at least 1            */
+    uint32_t page_offset;      /* byte offset of the page last written       */
+
+    /* Counters, printed by fbdev_port_stats(). */
+    uint64_t flush_calls;
+    uint64_t flush_bytes;
+    uint64_t present_calls;
+    uint64_t present_blits;
+    uint64_t present_skips;
+    uint64_t present_bytes;
+    uint64_t present_us_total;
+    uint64_t present_us_max;
+    uint64_t page_switches;    /* the driver changed yoffset under us        */
+    uint64_t page_errors;      /* yoffset unusable, fell back to page 0      */
 };
 
 /* Opens the device, probes it with FBIOGET_VSCREENINFO / FBIOGET_FSCREENINFO,
@@ -34,8 +79,22 @@ struct fbdev_port {
  * buf_lines controls the partial render buffer height (memory vs. redraws). */
 int fbdev_port_init(struct fbdev_port *p, const char *node, int buf_lines);
 
+/* Same, with an explicit write strategy. mode is an enum fbdev_mode;
+ * refresh_hz caps the presenter (0 = event driven, 5 = five frames a second).
+ * FBDEV_MODE_SHADOW allocates the shadow buffer and fails (-3) if it cannot. */
+int fbdev_port_init_ex(struct fbdev_port *p, const char *node, int buf_lines,
+                       int mode, uint32_t refresh_hz);
+
 /* Unmaps and closes. Safe to call twice. */
 void fbdev_port_close(struct fbdev_port *p);
+
+/* Presents the shadow frame to the displayed page when the mode and the refresh
+ * limit allow it. Call once per application loop iteration. Returns 1 when a
+ * frame was copied, 0 when nothing happened. No-op in FBDEV_MODE_DIRECT. */
+int fbdev_port_present(struct fbdev_port *p);
+
+/* One line per counter, for the report and for the on-device log. */
+void fbdev_port_stats(const struct fbdev_port *p);
 
 /* Human-readable dump of the probed parameters (one line per field). */
 void fbdev_port_print(const struct fbdev_port *p);

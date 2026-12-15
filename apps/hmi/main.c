@@ -303,7 +303,10 @@ static void usage(const char *argv0)
     printf("usage: %s [--host IP] [--port N] [--session NAME] [--client-id ID]\n"
            "          [--seconds N] [--replay TRACE] [--no-grab] [--fb NODE]\n"
            "          [--input NODE] [--pidfile PATH] [--drop-link-after S]\n"
-           "          [--verbose-net] [--help]\n",
+           "          [--verbose-net] [--display direct|shadow] [--refresh event|N]\n"
+           "          [--help]\n"
+           "  --display shadow  opt-in full-frame redraw from a coherent shadow buffer\n"
+           "  --refresh N       cap the presenter at N frames/s (shadow mode)\n",
            argv0);
 }
 
@@ -319,6 +322,8 @@ int main(int argc, char **argv)
     int seconds = 0;
     int grab = 1;
     int verbose_net = 0;
+    int display_mode = FBDEV_MODE_DIRECT;   /* unchanged default */
+    uint32_t display_hz = 0;
     double drop_after = 0;
     char session[HMI_SESSION_MAX];
     char client_id[HMI_SESSION_MAX * 2];
@@ -340,6 +345,16 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--pidfile") && i + 1 < argc) pidfile = argv[++i];
         else if (!strcmp(argv[i], "--drop-link-after") && i + 1 < argc) drop_after = atof(argv[++i]);
         else if (!strcmp(argv[i], "--verbose-net")) verbose_net = 1;
+        else if (!strcmp(argv[i], "--display") && i + 1 < argc) {
+            const char *m = argv[++i];
+            if (!strcmp(m, "shadow")) display_mode = FBDEV_MODE_SHADOW;
+            else if (!strcmp(m, "direct")) display_mode = FBDEV_MODE_DIRECT;
+            else { fprintf(stderr, "hmi: unknown display mode %s\n", m); return 2; }
+        }
+        else if (!strcmp(argv[i], "--refresh") && i + 1 < argc) {
+            const char *r = argv[++i];
+            display_hz = !strcmp(r, "event") ? 0 : (uint32_t)atoi(r);
+        }
         else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(argv[0]); return 0; }
         else { fprintf(stderr, "unknown argument: %s\n", argv[i]); usage(argv[0]); return 5; }
     }
@@ -358,7 +373,7 @@ int main(int argc, char **argv)
     lv_tick_set_cb(tick_cb);
 
     struct fbdev_port fb;
-    if (fbdev_port_init(&fb, fb_node, 80) != 0) {
+    if (fbdev_port_init_ex(&fb, fb_node, 80, display_mode, display_hz) != 0) {
         fprintf(stderr, "hmi: framebuffer port failed\n");
         return 3;
     }
@@ -405,6 +420,7 @@ int main(int argc, char **argv)
 
     while (!g_stop) {
         uint32_t idle = lv_timer_handler();
+        fbdev_port_present(&fb);      /* no-op in direct mode */
         if (seconds > 0 && mono_s() >= deadline) break;
         if (idle == LV_NO_TIMER_READY || idle > 30) idle = 30;
         if (idle < 5) idle = 5;
