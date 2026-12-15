@@ -24,7 +24,9 @@ PROGS := glibc_matrix/glibc_matrix \
 
 TARGETS := $(addprefix $(OUTDIR)/,$(notdir $(PROGS)))
 
-.PHONY: all clean $(PROGS)
+MQTT_C_DIR := ../../third_party/mqtt-c
+
+.PHONY: all clean mqtt $(PROGS)
 
 all: $(TARGETS)
 	@echo "probes built in $(OUTDIR)"
@@ -36,6 +38,16 @@ $(OUTDIR)/$(notdir $(1)): $(1).c
 endef
 
 $(foreach p,$(PROGS),$(eval $(call probe_rule,$(p))))
+
+# MQTT probe: needs the pinned MQTT-C tree plus its own non-blocking PAL.
+# Fetched on demand; nothing is vendored.
+mqtt: $(OUTDIR)/mqtt_probe
+
+$(OUTDIR)/mqtt_probe: mqtt_probe/mqtt_probe.c mqtt_probe/mqtt_pal_posix_nb.c
+	@../../scripts/fetch_mqtt_c.sh
+	@mkdir -p $(OUTDIR)
+	$(CC) $(FLAGS) -I$(MQTT_C_DIR)/include -o $@ \
+	    mqtt_probe/mqtt_probe.c mqtt_probe/mqtt_pal_posix_nb.c $(MQTT_C_DIR)/src/mqtt.c
 
 clean:
 	rm -rf $(OUTDIR)

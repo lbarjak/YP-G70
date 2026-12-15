@@ -17,7 +17,8 @@ tests/
 │   ├── fb_dump_half/    dump one 800-row half (double buffering) or row hashes
 │   ├── proc_scan/       /proc enumeration via getdents64 (opendir fails here)
 │   ├── evdev_caps/      touchscreen capabilities, BTN_TOUCH, EVIOCGRAB
-│   └── net_dns/         raw DNS client (getaddrinfo is unusable here)
+│   ├── net_dns/         raw DNS client (getaddrinfo is unusable here)
+│   └── mqtt_probe/      native MQTT roundtrip (MQTT-C + non-blocking PAL)
 ├── traces/              recorded and synthesized getevent traces (text)
 │   ├── cypress_type_a_single_tap.txt          verbatim capture, TASK-003
 │   └── cypress_type_a_button_taps_generated.txt  synthesized, hits PRESS ME
@@ -53,6 +54,9 @@ $ make -C tests/freestanding/hello && make -C tests/freestanding/draw \
   pixel stream (a 1 536 000-byte frame arrived as 1 538 594 bytes and looked like
   a corrupted, banded image). Use `fb_dump_half --out /data/local/tmp/x.raw`
   followed by `adb pull`.
+- `make -C tests/probes mqtt` builds the MQTT probe; it fetches the pinned
+  MQTT-C commit on demand (`scripts/fetch_mqtt_c.sh`) and needs no other
+  dependency. See `docs/mqtt.md`.
 - The host test needs the repository root as the working directory: it opens
   `tests/traces/...` by relative path (`make test` does this correctly).
 
