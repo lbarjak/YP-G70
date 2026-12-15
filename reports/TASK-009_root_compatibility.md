@@ -7,7 +7,8 @@
 - **Device:** Samsung YP-G70, 8 GB international, `GINGERBREAD.XXKPL`, Android 2.3.6, kernel 2.6.35.7
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/root-compatibility` (from `feature/root-research`, **not merged**)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `5c32fd7` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 **Static review only.** No exploit execution, no adaptation, no compilation, no
 device modification, no flashing, no package installation, no untrusted binaries
