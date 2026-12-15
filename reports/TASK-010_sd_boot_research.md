@@ -7,7 +7,8 @@
 - **Device:** Samsung YP-G70 (international, 8 GB), `GINGERBREAD.XXKPL`, Android 2.3.6, kernel 2.6.35.7, S5PC110
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/sd-boot-research` (from `feature/root-compatibility`, **not merged**)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `78e07f0` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 **Research only.** No boot-mode entry, no reboot, no disassembly, no pin
 manipulation, no partition reads or writes, no SD writes, no exploit execution,
