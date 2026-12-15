@@ -8,9 +8,16 @@
 /framebuffer.png
 *.o
 *.elf
+/reports/assets/*.png.tmp
 
 # Build directories
 /build/
+
+# Downloaded third-party sources (see scripts/fetch_lvgl.sh for the pin)
+/third_party/
+
+# Runtime pid file of the smoke application
+*.pid
 
 # Local configuration and secrets
 .env

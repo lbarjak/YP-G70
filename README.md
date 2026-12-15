@@ -44,7 +44,7 @@ reference device.
 - [x] Touchscreen event access
 - [x] Interactive drawing application
 - [x] Operation without root privileges
-- [ ] Compatible C standard library
+- [x] Compatible C standard library (static glibc 2.43)
 - [ ] LVGL integration
 - [ ] Independent graphical environment
 - [ ] Network applications
@@ -60,6 +60,33 @@ without libc, Java or the Android SDK.
 | hello.c | Native ARM execution |
 | draw.c | Interactive touchscreen drawing |
 | mmap_test.c | Memory-mapped framebuffer and RGB test |
+
+## LVGL smoke application
+
+`src/main.c` is an interactive LVGL application built on top of the verified
+framebuffer and touchscreen access: header, library version, running uptime,
+a large PRESS ME button with a press counter, RESET and EXIT.
+
+    make build          # fetch LVGL v9.2.2 (pinned) and build statically
+    make test           # host unit test of the touch event decoder
+    make verify         # run on the device 8 s and read the frame back
+    make run            # run interactively (Ctrl-C = clean shutdown)
+
+Layout of the work:
+
+| Path | Content |
+|---|---|
+| `src/` | application, framebuffer port, evdev port, event decoder |
+| `config/lv_conf.h` | LVGL configuration |
+| `scripts/fetch_lvgl.sh` | reproducible LVGL download at a pinned commit |
+| `tools/` | framebuffer read-back and raw-to-PNG transcription |
+| `tests/` | freestanding probes (TASK-001), capability probes, host unit test |
+| `docs/lvgl-build.md` | toolchain, LVGL pin, licences, build details |
+| `docs/visual-test.md` | exact start/stop commands for the human verification |
+
+The panel and the touchscreen can only be confirmed by a person; see
+`docs/visual-test.md`. Everything else is verified from the host by reading the
+framebuffer back and by unit tests.
 
 ## Development environment
 

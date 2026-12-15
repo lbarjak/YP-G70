@@ -1,0 +1,54 @@
+# tests/
+
+Two kinds of test live here: the freestanding probes that established the
+platform baseline (TASK-001), and the host-side unit test of the touch decoder
+that the application uses (TASK-002).
+
+```
+tests/
+├── freestanding/        TASK-001 probes, no libc, source untouched
+│   ├── hello/           native ARM execution                  (1212 B)
+│   ├── draw/            interactive framebuffer drawing        (1724 B)
+│   └── mmap_test/       mmap + RGB test                        (1372 B)
+├── probes/              TASK-001 capability probes (static glibc)
+│   ├── glibc_matrix/    libc facility matrix on 2.6.35.7
+│   ├── fb_ioctl/        framebuffer geometry, pan, row read-back
+│   ├── evdev_caps/      touchscreen capabilities, BTN_TOUCH, EVIOCGRAB
+│   └── net_dns/         raw DNS client (getaddrinfo is unusable here)
+└── host/                runs on the development host, not on the device
+    └── test_evdev_decode.c   press/release state machine of src/evdev_decode.c
+```
+
+## Why the freestanding sources are symlinks
+
+`tests/freestanding/*/<name>.c` points at the original at the repository root.
+The probe programs must stay unchanged, and duplicating them would allow the
+copy under `tests/` to drift from the documented one. The build recipes live in
+each subdirectory's `Makefile` and write into `build/freestanding/`, so the
+repository tree stays clean.
+
+Reproducibility check (all three must match, see TASK-001 report §3):
+
+```
+$ make -C tests/freestanding/hello && make -C tests/freestanding/draw \
+      && make -C tests/freestanding/mmap_test
+1212 B  md5 159f0768d986f322e4272b6b3c3c0dfd
+1724 B  md5 24c3e8c040e1007ea4c5bad559abca71
+1372 B  md5 6e775986fb7695782f75d069ce874c7b
+```
+
+## Host test
+
+```
+make test        # builds and runs tests/host/test_evdev_decode.c with the host gcc
+```
+
+The touchscreen itself cannot be exercised by an agent: nobody is there to put
+a finger on the panel. What *can* be verified exactly is the decoding of the
+event stream, which is why the decoder was split out of the driver into
+`src/evdev_decode.c` with no LVGL or file-descriptor dependencies. The host test
+feeds it synthetic `input_event` records shaped like the ones the cytma340
+driver produces and asserts press/release transitions, counters, fallback
+behaviour and coordinate clamping.
+
+Physical input verification stays a human task; see `docs/visual-test.md`.
