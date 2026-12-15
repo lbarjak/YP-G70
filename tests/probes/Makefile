@@ -13,6 +13,9 @@ FLAGS  := -march=armv7-a -marm -Os -Wall -static \
 OUTDIR := ../../build/probes
 
 PROGS := glibc_matrix/glibc_matrix \
+         fb_map/fb_map \
+         proc_scan/proc_scan \
+         fb_dump_half/fb_dump_half \
          fb_ioctl/fb_ioctl \
          fb_ioctl/fb_row_read \
          evdev_caps/evdev_caps \

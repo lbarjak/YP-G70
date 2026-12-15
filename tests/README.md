@@ -10,9 +10,12 @@ tests/
 │   ├── hello/           native ARM execution                  (1212 B)
 │   ├── draw/            interactive framebuffer drawing        (1724 B)
 │   └── mmap_test/       mmap + RGB test                        (1372 B)
-├── probes/              TASK-001 capability probes (static glibc)
+├── probes/              capability probes (static glibc, read-only unless noted)
 │   ├── glibc_matrix/    libc facility matrix on 2.6.35.7
 │   ├── fb_ioctl/        framebuffer geometry, pan, row read-back
+│   ├── fb_map/          fb0-fb4 map: memory windows, sysfs, read-only mmap probe
+│   ├── fb_dump_half/    dump one 800-row half (double buffering) or row hashes
+│   ├── proc_scan/       /proc enumeration via getdents64 (opendir fails here)
 │   ├── evdev_caps/      touchscreen capabilities, BTN_TOUCH, EVIOCGRAB
 │   └── net_dns/         raw DNS client (getaddrinfo is unusable here)
 ├── traces/              recorded and synthesized getevent traces (text)
@@ -39,6 +42,19 @@ $ make -C tests/freestanding/hello && make -C tests/freestanding/draw \
 1724 B  md5 24c3e8c040e1007ea4c5bad559abca71
 1372 B  md5 6e775986fb7695782f75d069ce874c7b
 ```
+
+## Probe notes
+
+- `fb_map`, `fb_ioctl`, `fb_dump_half`, `proc_scan` are strictly read-only
+  (`O_RDONLY`, `FBIOGET_*`, `pread`, `PROT_READ`). They exist because the display
+  investigation (TASK-004) may not write anything.
+- **Binary output must not go through `adb shell`.** `adb shell` merges stderr
+  into stdout and can rewrite every `0x0a` to `0x0d 0x0a`, silently shifting the
+  pixel stream (a 1 536 000-byte frame arrived as 1 538 594 bytes and looked like
+  a corrupted, banded image). Use `fb_dump_half --out /data/local/tmp/x.raw`
+  followed by `adb pull`.
+- The host test needs the repository root as the working directory: it opens
+  `tests/traces/...` by relative path (`make test` does this correctly).
 
 ## Host test
 
