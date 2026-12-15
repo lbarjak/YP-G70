@@ -19,7 +19,8 @@ OPT       := -Os
 LINKFLAGS := -static -fno-pie -no-pie -fno-stack-protector
 
 WARN      := -Wall -Wextra -Wno-unused-parameter
-INCLUDES  := -Iconfig -Isrc -Ithird_party/lvgl -DLV_CONF_INCLUDE_SIMPLE
+INCLUDES  := -Iconfig -Isrc -Ithird_party/lvgl -Ithird_party/mqtt-c/include \
+             -DLV_CONF_INCLUDE_SIMPLE
 
 BUILD     := build
 OBJDIR    := $(BUILD)/obj
@@ -37,7 +38,19 @@ LVGL_SRCS := $(shell find third_party/lvgl/src -name '*.c' 2>/dev/null)
 ALL_SRCS  := $(SRCS) $(LVGL_SRCS)
 OBJS      := $(patsubst %.c,$(OBJDIR)/%.o,$(ALL_SRCS))
 
-.PHONY: all build test fetch-lvgl tools deploy run run-timed stop verify stats png clean distclean help
+# ---- relay HMI (TASK-006) -------------------------------------------------
+HMI_SRCS   := apps/hmi/main.c apps/hmi/hmi_model.c apps/hmi/hmi_net.c apps/hmi/hmi_pal.c
+HMI_APP    := $(BUILD)/mqtt_hmi
+HMI_OBJS   := $(patsubst %.c,$(OBJDIR)/%.o,$(HMI_SRCS))
+SHARED_OBJS := $(OBJDIR)/src/fbdev_port.o $(OBJDIR)/src/evdev_port.o \
+               $(OBJDIR)/src/evdev_decode.o $(OBJDIR)/src/evdev_replay.o
+LVGL_OBJS  := $(patsubst %.c,$(OBJDIR)/%.o,$(LVGL_SRCS))
+MQTT_OBJ   := $(OBJDIR)/third_party/mqtt-c/src/mqtt.o
+SIM        := $(BUILD)/mqtt_relay_sim
+REMOTE_HMI := $(REMOTE_DIR)/mqtt_hmi
+
+.PHONY: all build test fetch-lvgl tools deploy run run-timed stop verify stats png clean distclean help \
+        hmi sim deploy-hmi run-hmi stop-hmi
 
 all: build
 
@@ -49,7 +62,12 @@ help:
 	@echo "make run          - run interactively (Ctrl-C = clean SIGINT shutdown)"
 	@echo "make run-timed    - run for $(RUN_SECONDS)s then exit (RUN_SECONDS=N to change)"
 	@echo "make stop         - ADB emergency stop via the pid file"
-	@echo "make test         - host unit test of the evdev press/release decoder"
+	@echo "make test         - host unit tests (evdev decoder + HMI state model)"
+	@echo "make hmi          - build the relay HMI (static ARM)"
+	@echo "make sim          - build the host-side relay simulator"
+	@echo "make deploy-hmi   - push the HMI to $(REMOTE_DIR)"
+	@echo "make run-hmi      - run the HMI on the device (Ctrl-C = clean exit)"
+	@echo "make stop-hmi     - ADB emergency stop of the HMI"
 	@echo "make verify       - build, deploy, run $(RUN_SECONDS)s, read the framebuffer back,"
 	@echo "                    print pixel statistics and write build/frame.png"
 	@echo "make clean        - remove build artefacts (keeps third_party/)"
@@ -75,20 +93,76 @@ $(APP): $(OBJS)
 	$(STRIP) --strip-unneeded $@ 2>/dev/null || true
 	@echo "app: $$(stat -c%s $@) bytes"
 
+# Relay HMI: own objects, shared ports, same LVGL objects, pinned MQTT-C.
+third_party/mqtt-c/include/mqtt.h:
+	./scripts/fetch_mqtt_c.sh
+
+$(MQTT_OBJ): third_party/mqtt-c/src/mqtt.c third_party/mqtt-c/include/mqtt.h
+hmi: $(HMI_APP)
+
+$(HMI_APP): $(HMI_OBJS) $(SHARED_OBJS) $(LVGL_OBJS) $(MQTT_OBJ)
+	@printf "link: %s\n" "$@"
+	@$(CC) $(ARCH) $(OPT) $(LINKFLAGS) -o $@ $(HMI_OBJS) $(SHARED_OBJS) $(LVGL_OBJS) \
+	    $(MQTT_OBJ) -lpthread -lm
+	$(STRIP) --strip-unneeded $@ 2>/dev/null || true
+	@echo "hmi: $$(stat -c%s $@) bytes"
+
+$(OBJDIR)/apps/hmi/%.o: apps/hmi/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(ARCH) $(OPT) $(WARN) $(LINKFLAGS) $(INCLUDES) -Iapps/hmi \
+	    -Ithird_party/mqtt-c/include -c $< -o $@
+
+# Host-side relay simulator (x86): same pinned MQTT-C, non-blocking PAL from
+# the MQTT probe, so the host and the device run the same client library.
+sim: $(SIM)
+
+$(SIM): tools/mqtt_relay_sim.c tests/probes/mqtt_probe/mqtt_pal_posix_nb.c
+	@./scripts/fetch_mqtt_c.sh
+	@mkdir -p $(BUILD)
+	@printf "build (host): %s\n" "$@"
+	@$(HOSTCC) -std=gnu99 -O1 -Wall -Ithird_party/mqtt-c/include -o $@ \
+	    tools/mqtt_relay_sim.c tests/probes/mqtt_probe/mqtt_pal_posix_nb.c \
+	    third_party/mqtt-c/src/mqtt.c
+
+deploy-hmi: hmi
+	$(ADB) push $(HMI_APP) $(REMOTE_HMI)
+	$(ADB) shell chmod 755 $(REMOTE_HMI)
+
+run-hmi: deploy-hmi
+	$(ADB) shell $(REMOTE_HMI)
+
+stop-hmi:
+	@pid=$$($(ADB) shell cat /data/local/tmp/mqtt_hmi.pid 2>/dev/null | tr -d '\r\n'); \
+	if [ -n "$$pid" ]; then \
+	    echo "stopping HMI pid $$pid"; \
+	    $(ADB) shell kill -15 $$pid || echo "kill failed: stale pid file?"; \
+	else \
+	    echo "no pid file at /data/local/tmp/mqtt_hmi.pid"; \
+	fi
+
 $(OBJDIR)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(ARCH) $(OPT) $(WARN) $(LINKFLAGS) $(INCLUDES) -c $< -o $@
 
 HOSTCC   := gcc
 TEST_BIN := $(BUILD)/test_evdev_decode
+HMI_TEST := $(BUILD)/test_hmi_model
 
 $(TEST_BIN): tests/host/test_evdev_decode.c src/evdev_decode.c src/evdev_decode.h
 	@mkdir -p $(BUILD)
 	@printf "host test build: %s\n" "$@"
 	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Isrc -o $@ tests/host/test_evdev_decode.c src/evdev_decode.c
 
-test: $(TEST_BIN)
+test: $(TEST_BIN) $(HMI_TEST)
 	@$(TEST_BIN)
+	@echo
+	@$(HMI_TEST)
+
+# HMI state model: pure logic, no LVGL, no sockets.
+$(HMI_TEST): tests/host/test_hmi_model.c apps/hmi/hmi_model.c apps/hmi/hmi_model.h
+	@mkdir -p $(BUILD)
+	@printf "host test build: %s\n" "$@"
+	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Iapps/hmi -o $@ tests/host/test_hmi_model.c apps/hmi/hmi_model.c
 
 $(FBDUMP): tools/fbdump.c
 	@mkdir -p $(BUILD)
@@ -99,6 +173,8 @@ $(FBDUMP): tools/fbdump.c
 # force a rebuild of LVGL objects when the configuration changes
 $(OBJDIR)/src/main.o $(OBJDIR)/src/fbdev_port.o $(OBJDIR)/src/evdev_port.o \
 $(OBJDIR)/src/evdev_decode.o $(OBJDIR)/src/evdev_replay.o: config/lv_conf.h third_party/lvgl/lv_version.h
+
+$(HMI_OBJS): config/lv_conf.h third_party/lvgl/lv_version.h apps/hmi/hmi_model.h apps/hmi/hmi_net.h
 
 deploy: build
 	$(ADB) push $(APP) $(REMOTE_APP)

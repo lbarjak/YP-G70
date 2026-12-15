@@ -1,0 +1,136 @@
+# Relay HMI (native LVGL + MQTT)
+
+A native C application for one simulated relay (`Q2`) on the Samsung YP-G70:
+LVGL UI on the raw framebuffer, MQTT over Wi-Fi, no Android APIs, no root.
+
+It is a **separate application** from the TASK-002/003 smoke test. It links the
+same hardware ports (`src/fbdev_port.c`, `src/evdev_port.c`) and its own UI and
+network code under `apps/hmi/`.
+
+## Behaviour (what the screen is allowed to say)
+
+| Situation | Screen |
+|---|---|
+| Broker unreachable | `OFFLINE`, state `UNKNOWN`, button disabled (`OFFLINE`) |
+| Connected, no state message yet | `ONLINE`, state `UNKNOWN`, button disabled (`WAITING FOR STATE`) |
+| Fresh state received | `ONLINE`, state `ON`/`OFF`, button offers the opposite (`SWITCH OFF`/`SWITCH ON`) |
+| Command sent, no confirmation yet | `PENDING...`, button disabled, "waiting for confirmation" |
+| Confirmation arrived | state updates, "confirmed state received" |
+| Confirmation did not arrive in 3 s | pending clears, "no confirmation - state unchanged" |
+| `availability` = offline | state `UNKNOWN`, controls disabled |
+| No state for 30 s | state decays to `UNKNOWN` |
+| Link drops | `UNKNOWN`, controls disabled, pending dropped |
+
+Rules the implementation guarantees:
+
+- **The shown state only ever comes from a `state` message.** A command never
+  changes it (no optimistic UI, no inference).
+- **Nothing is queued across a reconnect.** The command slot is cleared on every
+  connect and disconnect, so a command can never be replayed.
+- **Nothing is published on start-up or shutdown.** There is no automatic
+  switching in either direction.
+- **Controls are disabled until connected *and* a fresh state has arrived.**
+- **Duplicate QoS 1 messages are idempotent** (they are applied, counted as
+  duplicates, and can serve as a confirmation).
+
+## Topics
+
+Everything lives under one session namespace, unique per run:
+
+```
+ypg70/test/hmi/<session>/set            HMI -> relay   "true" | "false"   (QoS 1, not retained)
+ypg70/test/hmi/<session>/state          relay -> HMI   "ON" | "OFF"       (QoS 1, not retained)
+ypg70/test/hmi/<session>/availability   relay -> HMI   "online" | "offline" (QoS 1, not retained)
+```
+
+`<session>` defaults to `s<epoch>` for the HMI; give the simulator the session
+the HMI prints. No PLC, Zigbee or control topic is ever referenced.
+
+## Architecture
+
+```
+UI thread (LVGL superloop)                worker thread
+-------------------------                 -------------
+ui_timer_cb (100 ms)                      tcp_connect (non-blocking, 4 s)
+  hmi_net_poll()  <- event queue  -----   mqtt_sync() every 20 ms
+  hmi_model_tick()                         publish "set" on command request
+  refresh labels                           on_publish() -> event queue
+switch_cb                                       ^
+  hmi_model_command()                            |
+  hmi_net_send_command() --- command slot --->   |
+```
+
+- The UI thread **never** touches the socket. It cannot be delayed by a TCP
+  connect, a send deadline or a keeper-alive.
+- The network PAL is non-blocking: reads return "nothing available", a send may
+  wait at most 500 ms in `poll()` inside the worker.
+- The model (`hmi_model.c`) is pure logic — no LVGL, no sockets — and is unit
+  tested on the host.
+
+## Build
+
+```bash
+make hmi          # device binary: build/mqtt_hmi   (~1.1 MB static ARM)
+make sim          # host simulator: build/mqtt_relay_sim
+make test         # host unit tests: evdev decoder (32) + HMI model (65)
+```
+
+`make hmi` needs the pinned LVGL and MQTT-C trees; both are fetched on demand by
+`scripts/fetch_lvgl.sh` and `scripts/fetch_mqtt_c.sh` (never vendored).
+
+## Run the simulator (host)
+
+```bash
+# terminal 1: pretend to be relay Q2, initial state OFF, heartbeat every 2 s
+./build/mqtt_relay_sim --session demo --state OFF --heartbeat 2 --verbose
+
+# fault injection:
+#   --silent-after 8   stop publishing state after 8 s   (pending timeout)
+#   --drop-after 10    exit abruptly after 10 s         (relay crash)
+#   --offline          announce availability=offline, never publish state
+```
+
+Independent of Node-RED and of the PLC: it is an ordinary MQTT client on the
+existing broker.
+
+## Run the HMI (device)
+
+```bash
+make deploy-hmi
+adb shell /data/local/tmp/mqtt_hmi --session demo          # attach to the sim above
+```
+
+Useful flags: `--host`, `--port`, `--session`, `--seconds N`, `--verbose-net`
+(logs every inbound publish), `--drop-link-after S` (fault injection: closes the
+link once to exercise reconnect + resubscribe), `--replay TRACE` (drive the UI
+from a recorded touch trace instead of the panel).
+
+Clean exit: **EXIT** button, `Ctrl-C`, or `--seconds` expiry. Emergency stop:
+
+```bash
+make stop-hmi          # or: adb shell kill -15 <pid from /data/local/tmp/mqtt_hmi.pid>
+```
+
+## Tests
+
+| Test | Where |
+|---|---|
+| Model: parser, transitions, pending, timeout, staleness, reconnect, duplicates | `make test` → `tests/host/test_hmi_model.c` |
+| Touch decoder (shared with the smoke app) | `make test` → `tests/host/test_evdev_decode.c` |
+| End-to-end roundtrip, rapid taps, timeout, offline, reconnect | device + simulator, see the TASK-006 report |
+
+The device-side runs use `--replay tests/traces/hmi_switch_tap_generated.txt` so
+the tap goes through the real LVGL event path without a human. Physical tapping
+still needs a human; see the report for the exact commands.
+
+## Limitations
+
+- One relay, one session, single-threaded UI. No configuration file; the broker
+  is an argument (default `192.168.1.118:1883`).
+- No TLS, no credentials (the broker has none).
+- Numeric IP only: `getaddrinfo()` is broken on this image (no `/etc/resolv.conf`).
+- Availability/state are not retained, so a late subscriber waits up to one
+  heartbeat; the simulator repeats both every beat.
+- The displayed state can be up to `HMI_STALE_S` (30 s) old before it decays to
+  `UNKNOWN`; the heartbeat is 2 s in the reference run.
+- No command history, no logging to disk, no persistence.

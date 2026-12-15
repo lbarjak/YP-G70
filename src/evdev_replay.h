@@ -15,7 +15,13 @@
 #include <stdio.h>
 #include <linux/input.h>
 
-/* Parses the next event from the trace. Returns 1 on success, 0 at EOF. */
-int evdev_replay_next(FILE *f, struct input_event *out);
+/* Parses the next item from the trace.
+ *   returns 1: an event was read into *out
+ *   returns 2: a recording gap (`@sleep <ms>` line); *delay_ms is set and no
+ *              event was produced, so the caller can advance its replay clock
+ *   returns 0: end of file
+ * The sleep marker exists so a recorded or synthesized trace can reproduce
+ * "tap, wait a few seconds, tap again" without blocking the caller. */
+int evdev_replay_next(FILE *f, struct input_event *out, int *delay_ms);
 
 #endif /* EVDEV_REPLAY_H */

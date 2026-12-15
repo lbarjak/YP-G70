@@ -21,9 +21,11 @@ tests/
 │   └── mqtt_probe/      native MQTT roundtrip (MQTT-C + non-blocking PAL)
 ├── traces/              recorded and synthesized getevent traces (text)
 │   ├── cypress_type_a_single_tap.txt          verbatim capture, TASK-003
-│   └── cypress_type_a_button_taps_generated.txt  synthesized, hits PRESS ME
+│   ├── cypress_type_a_button_taps_generated.txt  synthesized, hits PRESS ME
+│   └── hmi_switch_tap_generated.txt           synthesized, taps the HMI switch
 └── host/                runs on the development host, not on the device
-    └── test_evdev_decode.c   decoder: trace replay, queue, BTN_TOUCH paths
+    ├── test_evdev_decode.c   decoder: trace replay, queue, BTN_TOUCH paths
+    └── test_hmi_model.c      relay HMI state machine and payload parsing
 ```
 
 ## Why the freestanding sources are symlinks
@@ -59,6 +61,15 @@ $ make -C tests/freestanding/hello && make -C tests/freestanding/draw \
   dependency. See `docs/mqtt.md`.
 - The host test needs the repository root as the working directory: it opens
   `tests/traces/...` by relative path (`make test` does this correctly).
+
+## HMI tests
+
+`make test` runs both host suites. The HMI model test (`apps/hmi/hmi_model.c`)
+covers the behavioural rules of the relay screen: disabled-until-fresh, no
+inference from commands, pending timeout, staleness, offline availability,
+reconnect without replay, and duplicate handling. The device-side runs use
+`--replay tests/traces/hmi_switch_tap_generated.txt` (which contains an
+`@sleep 6000` gap) so a tap goes through the real LVGL path without a human.
 
 ## Host test
 

@@ -54,7 +54,14 @@ static void replay_step(struct evdev_port *p)
     struct input_event ev;
 
     while (!p->replay_done && mono_s() >= p->replay_next_at) {
-        if (!evdev_replay_next(p->replay, &ev)) {
+        int delay_ms = 0;
+        int rc = evdev_replay_next(p->replay, &ev, &delay_ms);
+        if (rc == 2) {
+            /* recorded gap: advance the replay clock, emit nothing */
+            p->replay_next_at += delay_ms / 1000.0;
+            continue;
+        }
+        if (rc == 0) {
             p->replay_done = 1;
             printf("replay: end of trace after %lu events\n", p->replay_events);
             return;

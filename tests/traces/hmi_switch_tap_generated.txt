@@ -1,0 +1,27 @@
+# SYNTHESIZED trace for the TASK-006 HMI (not a device capture).
+#
+# One tap on the SWITCH button of the relay HMI, 6 s after start, using the
+# Cypress Type A protocol measured in tests/traces/cypress_type_a_single_tap.txt
+# (no BTN_TOUCH: contact is ABS_MT_TOUCH_MAJOR 0x0a down / 0x00 up).
+#
+# Button geometry in apps/hmi/main.c: 400x180 at LV_ALIGN_TOP_MID, y=260,
+# so the centre is (240, 350) = (0x0f0, 0x15e).
+#
+# The 6 s wait gives the HMI time to connect and receive a fresh state, i.e.
+# time for the controls to become enabled; tapping earlier must be refused.
+@sleep 6000
+
+# Frame 1 - touch down
+0003 0035 000000f0
+0003 0036 0000015e
+0003 0032 000001cb
+0003 0030 0000000a
+0000 0002 00000000
+0000 0000 00000000
+# Frame 2 - touch up
+0003 0035 000000f0
+0003 0036 0000015e
+0003 0032 000001cb
+0003 0030 00000000
+0000 0002 00000000
+0000 0000 00000000

@@ -88,6 +88,20 @@ The panel and the touchscreen can only be confirmed by a person; see
 `docs/visual-test.md`. Everything else is verified from the host by reading the
 framebuffer back and by unit tests.
 
+## Relay HMI application
+
+`apps/hmi/` is a separate native application for one simulated relay (`Q2`):
+LVGL UI on the framebuffer, MQTT over Wi-Fi, confirmed-state-only display.
+
+    make hmi            # device binary (static ARM)
+    make sim            # host-side relay simulator
+    ./build/mqtt_relay_sim --session demo --state OFF --heartbeat 2
+    make deploy-hmi && adb shell /data/local/tmp/mqtt_hmi --session demo
+
+Topics live under `ypg70/test/hmi/<session>/{set,state,availability}`; controls
+stay disabled until a fresh confirmed state arrives; no command is ever replayed.
+See `docs/hmi.md`.
+
 ## Development environment
 
 - Ubuntu 26.04
