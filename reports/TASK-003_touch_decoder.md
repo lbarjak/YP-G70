@@ -7,7 +7,8 @@
 - **Device:** Samsung YP-G70 (Galaxy S WiFi 5.0), Android 2.3.6, Linux 2.6.35.7
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/touch-decoder-fix` (from `feature/lvgl-smoke-test`, not merged)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `5a40f97` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 ## 1. Objective
 
