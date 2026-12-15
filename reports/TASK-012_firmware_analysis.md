@@ -7,7 +7,8 @@
 - **Device (not touched):** Samsung YP-G70 international 8 GB, `GINGERBREAD.XXKPL`, CSC `SER`
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/firmware-analysis` (from `feature/bootloader-research`, **not merged**)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `b6617b8` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 **Constraints honoured:** no connection to the device, no partition read, no reboot,
 no flashing, no package installation, no system or PLC interaction, no execution
