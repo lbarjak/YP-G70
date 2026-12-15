@@ -1,0 +1,25 @@
+# getevent trace: one single tap on the Cypress CYTMA340, application stopped.
+#
+# Provenance: captured by the human on the Samsung YP-G70 with `getevent
+# /dev/input/event5` (TASK-003). Verbatim, values are hexadecimal, one event per
+# line: <type> <code> <value>.
+#
+# What it shows (and why TASK-002 failed): the driver advertises BTN_TOUCH via
+# EVIOCGBIT but never emits a single EV_KEY event. Contact is carried only by
+# ABS_MT_TOUCH_MAJOR (0x30): 0x0a while the finger is down, 0x00 on release.
+# Each frame ends with SYN_MT_REPORT (0000 0002) and SYN_REPORT (0000 0000).
+#
+# Frame 1 - touch down at (0xba, 0x255) = (186, 597)
+0003 0035 000000ba
+0003 0036 00000255
+0003 0032 000001cb
+0003 0030 0000000a
+0000 0002 00000000
+0000 0000 00000000
+# Frame 2 - touch up at the same point
+0003 0035 000000ba
+0003 0036 00000255
+0003 0032 000001cb
+0003 0030 00000000
+0000 0002 00000000
+0000 0000 00000000

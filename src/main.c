@@ -74,6 +74,7 @@ struct ui {
     lv_obj_t *uptime_label;
     lv_obj_t *press_label;
     lv_obj_t *status_label;
+    lv_obj_t *hint_label;
     unsigned presses;
     double started;
 };
@@ -117,9 +118,20 @@ static void refresh_status(struct evdev_port *ev)
                           secs / 3600, (secs / 60) % 60, secs % 60);
 
     lv_label_set_text_fmt(g_ui.status_label,
-                          "touch %d,%d  abs=%lu key=%lu syn=%lu  %s",
-                          ev->st.x, ev->st.y, ev->st.ev_abs, ev->st.ev_key, ev->st.ev_syn,
+                          "touch %d,%d  abs=%lu key=%lu frm=%lu  %s",
+                          ev->st.x, ev->st.y, ev->st.ev_abs, ev->st.ev_key, ev->st.frames,
                           ev->grabbed ? "grab:on" : "grab:off");
+
+    if (g_ui.hint_label) {
+        /* "contact" = the decoder saw ABS_MT_TOUCH_MAJOR/PRESSURE;
+         * "btn_touch" = a BTN_TOUCH event was actually emitted, which this
+         * panel advertises but never sends. */
+        lv_label_set_text_fmt(g_ui.hint_label,
+                              "grab:%s  contact:%s  btn_touch_events:%s",
+                              ev->grabbed ? "on" : "off",
+                              ev->st.observed_contact ? "yes" : "no",
+                              ev->st.observed_btn_touch ? "yes" : "no");
+    }
 }
 
 static void status_timer_cb(lv_timer_t *t)
@@ -189,10 +201,13 @@ static void build_ui(struct fbdev_port *fb, struct evdev_port *ev)
     lv_obj_set_style_text_color(g_ui.status_label, lv_color_hex(0x6B7C93), 0);
     lv_obj_align(g_ui.status_label, LV_ALIGN_TOP_MID, 0, 600);
 
-    lv_obj_t *hint = lv_label_create(scr);
-    lv_label_set_text_fmt(hint, "exclusive grab: %s", ev->grabbed ? "on" : "off");
-    lv_obj_set_style_text_color(hint, lv_color_hex(0x6B7C93), 0);
-    lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 630);
+    g_ui.hint_label = lv_label_create(scr);
+    lv_label_set_text_fmt(g_ui.hint_label, "grab:%s  contact:%s  btn_touch_events:%s",
+                          ev->grabbed ? "on" : "off",
+                          ev->st.observed_contact ? "yes" : "no",
+                          ev->st.observed_btn_touch ? "yes" : "no");
+    lv_obj_set_style_text_color(g_ui.hint_label, lv_color_hex(0x6B7C93), 0);
+    lv_obj_align(g_ui.hint_label, LV_ALIGN_TOP_MID, 0, 630);
 
     lv_timer_create(status_timer_cb, 200, ev);
 }
@@ -202,7 +217,9 @@ static void build_ui(struct fbdev_port *fb, struct evdev_port *ev)
 static void usage(const char *argv0)
 {
     printf("usage: %s [--seconds N] [--no-grab] [--fb NODE] [--input NODE]"
-           " [--pidfile PATH] [--help]\n", argv0);
+           " [--pidfile PATH] [--replay TRACE] [--help]\n"
+           "  --replay TRACE  drive the UI from a recorded getevent trace"
+           " instead of the touchscreen (verification aid)\n", argv0);
 }
 
 int main(int argc, char **argv)
@@ -210,6 +227,7 @@ int main(int argc, char **argv)
     const char *fb_node = DEF_FB_NODE;
     const char *input_node = DEF_INPUT_NODE;
     const char *pidfile = DEF_PIDFILE;
+    const char *replay = NULL;
     int seconds = 0;   /* 0 = run until EXIT / signal */
     int grab = 1;
 
@@ -224,6 +242,8 @@ int main(int argc, char **argv)
             input_node = argv[++i];
         } else if (!strcmp(argv[i], "--pidfile") && i + 1 < argc) {
             pidfile = argv[++i];
+        } else if (!strcmp(argv[i], "--replay") && i + 1 < argc) {
+            replay = argv[++i];
         } else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
             usage(argv[0]);
             return 0;
@@ -238,8 +258,8 @@ int main(int argc, char **argv)
     install_signals();
 
     printf("lvgl_smoke: build %s %s, PID %ld\n", __DATE__, __TIME__, (long)getpid());
-    printf("lvgl_smoke: fb=%s input=%s grab=%d seconds=%d\n",
-           fb_node, input_node, grab, seconds);
+    printf("lvgl_smoke: fb=%s input=%s grab=%d seconds=%d replay=%s\n",
+           fb_node, input_node, grab, seconds, replay ? replay : "-");
 
     write_pidfile(pidfile);
 
@@ -254,10 +274,15 @@ int main(int argc, char **argv)
     fbdev_port_print(&fb);
 
     struct evdev_port ev;
-    if (evdev_port_init(&ev, input_node, grab) != 0) {
+    if (evdev_port_init(&ev, input_node, grab, replay) != 0) {
         fprintf(stderr, "lvgl_smoke: input port failed, aborting\n");
         fbdev_port_close(&fb);
         return 4;
+    }
+    if (replay) {
+        /* No EVIOCGABS in replay mode: clamp to the display instead. */
+        ev.max_x = (int32_t)fb.xres - 1;
+        ev.max_y = (int32_t)fb.yres - 1;
     }
     evdev_port_attach_indev(&ev, fb.disp);
 
@@ -289,6 +314,9 @@ int main(int argc, char **argv)
 
     /* Order matters: stop input first so nothing draws after the display is
      * torn down. */
+    if (replay) {
+        printf("lvgl_smoke: replay events=%lu done=%d\n", ev.replay_events, ev.replay_done);
+    }
     evdev_port_print(&ev);
     evdev_port_close(&ev);
     fbdev_port_print(&fb);

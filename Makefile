@@ -32,7 +32,7 @@ REMOTE_DUMP  := $(REMOTE_DIR)/fbdump
 REMOTE_PID   := $(REMOTE_DIR)/lvgl_smoke.pid
 RUN_SECONDS  ?= 10
 
-SRCS      := src/main.c src/fbdev_port.c src/evdev_port.c src/evdev_decode.c
+SRCS      := src/main.c src/fbdev_port.c src/evdev_port.c src/evdev_decode.c src/evdev_replay.c
 LVGL_SRCS := $(shell find third_party/lvgl/src -name '*.c' 2>/dev/null)
 ALL_SRCS  := $(SRCS) $(LVGL_SRCS)
 OBJS      := $(patsubst %.c,$(OBJDIR)/%.o,$(ALL_SRCS))
@@ -97,7 +97,8 @@ $(FBDUMP): tools/fbdump.c
 	$(STRIP) --strip-unneeded $@ 2>/dev/null || true
 
 # force a rebuild of LVGL objects when the configuration changes
-$(OBJDIR)/src/main.o $(OBJDIR)/src/fbdev_port.o $(OBJDIR)/src/evdev_port.o: config/lv_conf.h third_party/lvgl/lv_version.h
+$(OBJDIR)/src/main.o $(OBJDIR)/src/fbdev_port.o $(OBJDIR)/src/evdev_port.o \
+$(OBJDIR)/src/evdev_decode.o $(OBJDIR)/src/evdev_replay.o: config/lv_conf.h third_party/lvgl/lv_version.h
 
 deploy: build
 	$(ADB) push $(APP) $(REMOTE_APP)

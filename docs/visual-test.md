@@ -43,8 +43,8 @@ uptime: 00:00:12                        <- increments once per second
 +----------------------------------+
 presses: 0                              <- increments per press
 [ RESET ]                  [ EXIT ]
-touch x,y  abs=.. key=.. syn=..  grab:on
-exclusive grab: on
+touch 240,260  abs=.. key=.. frm=..  grab:on
+grab:on  contact:yes  btn_touch_events:no
 ```
 
 ## 3. What to check and report back
@@ -60,15 +60,41 @@ exclusive grab: on
 5. **RESET** — does the counter return to 0?
 6. **EXIT** — does the application leave cleanly? The terminal should print
    `evdev: exclusive grab released` and `lvgl_smoke: clean exit, grab_was_held=1`.
-7. **Exclusivity** — with `exclusive grab: on`, touching the panel must *not*
+7. **Touch protocol line** — `contact:yes` means contact arrived through
+   `ABS_MT_TOUCH_MAJOR`, `btn_touch_events:no` means the panel advertised
+   `BTN_TOUCH` but never emitted it (the TASK-003 finding). A press must show
+   `PRESSURE`-free but working buttons; `presses:` must still count.
+8. **Exclusivity** — with `exclusive grab: on`, touching the panel must *not*
    operate Android underneath (no launcher scrolling, no app opening).
-8. **Android coexistence** — after `EXIT`, does the Android UI come back by
+9. **Android coexistence** — after `EXIT`, does the Android UI come back by
    itself, or does the last drawn frame stay until you touch the panel?
 
-Anything from 1–8 that you cannot confirm stays **HUMAN VALIDATION REQUIRED** in
+Anything from 1–9 that you cannot confirm stays **HUMAN VALIDATION REQUIRED** in
 the report; nothing about the panel is claimed as verified without it.
 
-## 4. Stop
+## 4. Replay a recorded tap (no finger needed)
+
+A real tap can be recorded with `getevent` and replayed through the same decoder
+and the same LVGL event loop. This is how the TASK-003 fix was proven on the
+device before any human retest:
+
+```bash
+adb push tests/traces/cypress_type_a_button_taps_generated.txt /data/local/tmp/button_taps.txt
+adb shell /data/local/tmp/lvgl_smoke --seconds 5 --replay /data/local/tmp/button_taps.txt
+# expect: replay: frame 1 press at (240,260) ... ui: PRESS ME #1 ... #2
+```
+
+Replay mode does not open the touchscreen and takes no `EVIOCGRAB` (there is
+nothing to grab), so it is safe to run any time. Use it to check the UI logic;
+it says nothing about the digitiser.
+
+Recording a fresh trace for a bug report:
+
+```bash
+adb shell getevent -t /dev/input/event5     # tap the panel, Ctrl-C, save the text
+```
+
+## 5. Stop
 
 ### Normal
 * tap **EXIT** on the device, or
@@ -108,7 +134,7 @@ residue is a stale pid file, which the next start overwrites.
 
 Verify that the touchscreen is free again: the Android UI must respond to touch.
 
-## 5. Known limitations (measured, not assumed)
+## 6. Known limitations (measured, not assumed)
 
 * **The panel must be awake before start.** `/sys/class/backlight/s5p_bl/brightness`
   is `system:system 0644`; the ADB shell user cannot write it, and

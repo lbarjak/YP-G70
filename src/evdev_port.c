@@ -1,11 +1,13 @@
 /* see evdev_port.h */
 #include "evdev_port.h"
 #include "evdev_decode.h"
+#include "evdev_replay.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <linux/input.h>
@@ -26,36 +28,107 @@ static int has_bit(int fd, unsigned long ev, int code)
 
 void evdev_port_print(const struct evdev_port *p)
 {
-    printf("evdev: fd=%d grabbed=%d btn_touch=%d pos=(%d,%d) pressed=%d\n",
-           p->fd, p->grabbed, p->st.have_btn_touch, p->st.x, p->st.y, p->st.pressed);
-    printf("evdev: events abs=%lu key=%lu syn=%lu presses=%lu releases=%lu\n",
-           p->st.ev_abs, p->st.ev_key, p->st.ev_syn, p->st.presses, p->st.releases);
+    printf("evdev: fd=%d grabbed=%d btn_touch_cap=%d btn_touch_seen=%d contact_seen=%d "
+           "pos=(%d,%d) pressed=%d\n",
+           p->fd, p->grabbed, p->btn_touch_cap, p->st.observed_btn_touch,
+           p->st.observed_contact, p->st.x, p->st.y, p->st.pressed);
+    printf("evdev: events abs=%lu key=%lu syn=%lu frames=%lu presses=%lu releases=%lu "
+           "queue_overflow=%lu\n",
+           p->st.ev_abs, p->st.ev_key, p->st.ev_syn, p->st.frames,
+           p->st.presses, p->st.releases, p->st.queue.overflow);
 }
 
-/* Called from lv_timer_handler(); must never block (fd is non-blocking). */
+static double mono_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+/* Feeds recorded events at a fixed pace so LVGL gets a chance to render and
+ * process between frames, exactly like a real finger would allow. */
+#define REPLAY_EVENT_INTERVAL 0.008 /* seconds per event */
+
+static void replay_step(struct evdev_port *p)
+{
+    struct input_event ev;
+
+    while (!p->replay_done && mono_s() >= p->replay_next_at) {
+        if (!evdev_replay_next(p->replay, &ev)) {
+            p->replay_done = 1;
+            printf("replay: end of trace after %lu events\n", p->replay_events);
+            return;
+        }
+        p->replay_events++;
+        if (evdev_decode(&p->st, &ev)) {
+            if (p->st.pressed != p->last_reported_pressed) {
+                p->last_reported_pressed = p->st.pressed;
+                printf("replay: frame %u %s at (%d,%d)\n",
+                       (unsigned)p->st.frames, p->st.pressed ? "press" : "release",
+                       (int)p->st.x, (int)p->st.y);
+            }
+        }
+        p->replay_next_at += REPLAY_EVENT_INTERVAL;
+    }
+}
+
+/* Called from lv_timer_handler(); must never block (fd is non-blocking).
+ *
+ * One frame per call, and data->continue_reading asks LVGL to come straight
+ * back while more frames are queued. Without that, a press+release pair that
+ * arrives in the same drain would be collapsed into a single "released" sample
+ * and the click would be lost - which is exactly what a tap looks like. */
 static void read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 {
     struct evdev_port *p = lv_indev_get_user_data(indev);
     struct input_event ev;
+    struct evdev_frame frame;
 
-    if (!p || p->fd < 0) {
+    if (!p) {
         data->state = LV_INDEV_STATE_RELEASED;
         return;
     }
 
-    while (read(p->fd, &ev, sizeof ev) == (ssize_t)sizeof ev) {
-        int transition = 0;
-        if (evdev_decode(&p->st, &ev, &transition) && transition) {
-            printf("evdev: %s at (%d,%d)\n",
-                   transition > 0 ? "press" : "release", p->st.x, p->st.y);
+    if (p->replay) {
+        replay_step(p);
+    }
+
+    if (p->fd < 0 && !p->replay) {
+        data->state = LV_INDEV_STATE_RELEASED;
+        return;
+    }
+
+    while (p->fd >= 0 && read(p->fd, &ev, sizeof ev) == (ssize_t)sizeof ev) {
+        if (evdev_decode(&p->st, &ev)) {
+            const int pressed = p->st.pressed;
+            if (pressed != p->last_reported_pressed) {
+                p->last_reported_pressed = pressed;
+                printf("evdev: frame %u %s at (%d,%d) touch_major_seen=%d\n",
+                       (unsigned)p->st.frames, pressed ? "press" : "release",
+                       (int)p->st.x, (int)p->st.y, p->st.observed_contact);
+            }
         }
     }
 
     evdev_state_clamp(&p->st, p->max_x, p->max_y);
 
-    data->point.x = p->st.x;
-    data->point.y = p->st.y;
-    data->state = p->st.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    if (!evdev_frames_pop(&p->st, &frame)) {
+        /* Nothing was committed this cycle: repeat the current state so LVGL
+         * keeps its point/state coherent. */
+        frame.x = p->st.x;
+        frame.y = p->st.y;
+        frame.pressed = p->st.pressed;
+    }
+
+    if (frame.x < 0) frame.x = 0;
+    if (frame.y < 0) frame.y = 0;
+    if (frame.x > p->max_x) frame.x = p->max_x;
+    if (frame.y > p->max_y) frame.y = p->max_y;
+
+    data->point.x = frame.x;
+    data->point.y = frame.y;
+    data->state = frame.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    data->continue_reading = evdev_frames_pending(&p->st) > 0;
 }
 
 void evdev_port_attach_indev(struct evdev_port *p, lv_display_t *disp)
@@ -67,10 +140,23 @@ void evdev_port_attach_indev(struct evdev_port *p, lv_display_t *disp)
     lv_indev_set_display(p->indev, disp);
 }
 
-int evdev_port_init(struct evdev_port *p, const char *node, int grab)
+int evdev_port_init(struct evdev_port *p, const char *node, int grab,
+                    const char *replay_path)
 {
     memset(p, 0, sizeof(*p));
     p->fd = -1;
+
+    if (replay_path) {
+        p->replay = fopen(replay_path, "r");
+        if (!p->replay) {
+            fprintf(stderr, "evdev: cannot open replay trace %s: errno=%d (%s)\n",
+                    replay_path, errno, strerror(errno));
+            return -4;
+        }
+        p->replay_next_at = mono_s();
+        printf("evdev: REPLAY mode from %s (device not opened, no grab)\n", replay_path);
+        return 0;
+    }
 
     p->fd = open(node, O_RDONLY | O_NONBLOCK);
     if (p->fd < 0) {
@@ -84,7 +170,8 @@ int evdev_port_init(struct evdev_port *p, const char *node, int grab)
         snprintf(name, sizeof name, "unknown");
     }
 
-    p->st.have_btn_touch = has_bit(p->fd, EV_KEY, BTN_TOUCH);
+    p->btn_touch_cap = has_bit(p->fd, EV_KEY, BTN_TOUCH);
+    /* Capability is reported, not trusted: see evdev_decode.h. */
 
     struct input_absinfo xi, yi;
     memset(&xi, 0, sizeof xi);
@@ -92,8 +179,8 @@ int evdev_port_init(struct evdev_port *p, const char *node, int grab)
     int have_x = ioctl(p->fd, EVIOCGABS(ABS_MT_POSITION_X), &xi) == 0;
     int have_y = ioctl(p->fd, EVIOCGABS(ABS_MT_POSITION_Y), &yi) == 0;
 
-    printf("evdev: node=%s name=%s btn_touch=%d mt_x=%d[%d..%d] mt_y=%d[%d..%d]\n",
-           node, name, p->st.have_btn_touch,
+    printf("evdev: node=%s name=%s btn_touch_cap=%d mt_x=%d[%d..%d] mt_y=%d[%d..%d]\n",
+           node, name, p->btn_touch_cap,
            have_x, have_x ? xi.minimum : 0, have_x ? xi.maximum : 0,
            have_y, have_y ? yi.minimum : 0, have_y ? yi.maximum : 0);
 
@@ -126,6 +213,11 @@ int evdev_port_init(struct evdev_port *p, const char *node, int grab)
 void evdev_port_close(struct evdev_port *p)
 {
     if (!p) return;
+
+    if (p->replay) {
+        fclose(p->replay);
+        p->replay = NULL;
+    }
 
     if (p->fd >= 0) {
         if (p->grabbed) {

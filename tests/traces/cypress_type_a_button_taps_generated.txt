@@ -1,0 +1,38 @@
+# SYNTHESIZED trace - not a device capture.
+#
+# Purpose: exercise the full on-device path (decoder -> LVGL indev -> button
+# event) without a finger, using the exact protocol shape measured on the
+# Cypress CYTMA340 in cypress_type_a_single_tap.txt. The coordinates are the
+# centre of the PRESS ME button in the TASK-002 layout (240, 260).
+#
+# Two taps, so the press counter must show 2 after a replay run.
+# Values are hexadecimal: <type> <code> <value>.
+#
+# Frame 1 - tap 1 down at (0x0f0, 0x104) = (240, 260)
+0003 0035 000000f0
+0003 0036 00000104
+0003 0032 000001cb
+0003 0030 0000000a
+0000 0002 00000000
+0000 0000 00000000
+# Frame 2 - tap 1 up
+0003 0035 000000f0
+0003 0036 00000104
+0003 0032 000001cb
+0003 0030 00000000
+0000 0002 00000000
+0000 0000 00000000
+# Frame 3 - tap 2 down at (0x0f0, 0x104)
+0003 0035 000000f0
+0003 0036 00000104
+0003 0032 000001cb
+0003 0030 0000000a
+0000 0002 00000000
+0000 0000 00000000
+# Frame 4 - tap 2 up
+0003 0035 000000f0
+0003 0036 00000104
+0003 0032 000001cb
+0003 0030 00000000
+0000 0002 00000000
+0000 0000 00000000

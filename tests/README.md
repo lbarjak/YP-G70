@@ -15,8 +15,11 @@ tests/
 │   ├── fb_ioctl/        framebuffer geometry, pan, row read-back
 │   ├── evdev_caps/      touchscreen capabilities, BTN_TOUCH, EVIOCGRAB
 │   └── net_dns/         raw DNS client (getaddrinfo is unusable here)
+├── traces/              recorded and synthesized getevent traces (text)
+│   ├── cypress_type_a_single_tap.txt          verbatim capture, TASK-003
+│   └── cypress_type_a_button_taps_generated.txt  synthesized, hits PRESS ME
 └── host/                runs on the development host, not on the device
-    └── test_evdev_decode.c   press/release state machine of src/evdev_decode.c
+    └── test_evdev_decode.c   decoder: trace replay, queue, BTN_TOUCH paths
 ```
 
 ## Why the freestanding sources are symlinks
@@ -50,5 +53,9 @@ event stream, which is why the decoder was split out of the driver into
 feeds it synthetic `input_event` records shaped like the ones the cytma340
 driver produces and asserts press/release transitions, counters, fallback
 behaviour and coordinate clamping.
+
+The verbatim TASK-003 trace is replayed from `tests/traces/` by the host test, so
+the exact byte sequence a finger produced on the device is part of the test
+suite.
 
 Physical input verification stays a human task; see `docs/visual-test.md`.
