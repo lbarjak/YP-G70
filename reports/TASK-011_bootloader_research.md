@@ -7,7 +7,8 @@
 - **Device:** Samsung YP-G70 (international, 8 GB), `GINGERBREAD.XXKPL`, Android 2.3.6, kernel 2.6.35.7, S5PC110 "Hummingbird"
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/bootloader-research` (from `feature/sd-boot-research`, **not merged**)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `1f5695a` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 **Research only.** No exploit executed, no boot mode entered, no reboot, no
 flashing, no partition access, no hardware modification, no SD write, no package
