@@ -7,7 +7,8 @@
 - **Device:** Samsung YP-G70 international 8 GB, `GINGERBREAD.XXKPL`, kernel 2.6.35.7, S5PC110
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/kexec-research` (from `feature/firmware-analysis`, **not merged**)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `d082a0d` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 **Research only.** No kexec load or execution, no reboot, no kernel or module
 change, no partition access, no SD write, no firmware download, no package
