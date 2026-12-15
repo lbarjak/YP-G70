@@ -7,7 +7,8 @@
 - **Device:** Samsung YP-G70 (see §3), Android 2.3.6 / API 10, Linux 2.6.35.7
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/root-research` (from `feature/display-stabilization`, **not merged**)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `15da9bd` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 **Research only.** No root attempt, no exploit executed, no APK installed, no
 flashing, no reboot, no boot-mode entry, no partition access, no system change, no
