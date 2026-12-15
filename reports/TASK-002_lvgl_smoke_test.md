@@ -7,7 +7,8 @@
 - **Device:** Samsung YP-G70 (Galaxy S WiFi 5.0), Android 2.3.6, Linux 2.6.35.7
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/lvgl-smoke-test` (created from `feature/initial-assessment`, not merged)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `fc6fa14` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 Baseline: TASK-001 report accepted, static glibc 2.43 approved, musl/uClibc-ng
 explicitly not needed.
@@ -113,6 +114,7 @@ cd ~/YP-G70 && git pull && git checkout -b feature/lvgl-smoke-test
 
 # build (from a clean tree)
 make clean && make build                    # 28 s, 311 LVGL C files + 4 project files
+# reproducibility: fresh clone of the branch -> make build && make test  (50 s, same sizes)
 make test                                   # host unit test: PASSED (0 failures)
 
 # TASK-001 probes still reproduce bit-identically
@@ -145,7 +147,7 @@ adb shell /data/local/tmp/glibc_matrix
 
 | # | Check | Evidence |
 |---|---|---|
-| 1 | Clean build from scratch, pinned LVGL | `make clean && make build` → 28 s, 988 248 B app, byte-identical on repeat build |
+| 1 | Clean build from scratch, pinned LVGL | `make clean && make build` → 28 s (50 s from a fresh clone, LVGL fetch included), 988 248 B app, byte-identical on every build |
 | 2 | Host unit test of the touch decoder | `PASSED (0 failures)`, 19 assertions |
 | 3 | TASK-001 probes still reproduce | md5 of all three probes unchanged (`1212/1724/1372 B`) |
 | 4 | Native execution on the device | `lvgl_smoke: rendering started`, exit code 0 |
