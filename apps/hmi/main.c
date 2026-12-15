@@ -304,6 +304,8 @@ static void usage(const char *argv0)
            "          [--seconds N] [--replay TRACE] [--no-grab] [--fb NODE]\n"
            "          [--input NODE] [--pidfile PATH] [--drop-link-after S]\n"
            "          [--verbose-net] [--display direct|shadow] [--refresh event|N]\n"
+           "          [--statusbar N] [--help]\n"
+           "  --statusbar N     rows reserved for the Android status bar (default 38)\n"
            "          [--help]\n"
            "  --display shadow  opt-in full-frame redraw from a coherent shadow buffer\n"
            "  --refresh N       cap the presenter at N frames/s (shadow mode)\n",
@@ -322,8 +324,9 @@ int main(int argc, char **argv)
     int seconds = 0;
     int grab = 1;
     int verbose_net = 0;
-    int display_mode = FBDEV_MODE_DIRECT;   /* unchanged default */
-    uint32_t display_hz = 0;
+    int display_mode = FBDEV_MODE_SHADOW;   /* TASK-014 default: coherent frames */
+    uint32_t display_hz = 5;                /* TASK-014 default: 5 Hz presenter   */
+    int statusbar = 38;                     /* TASK-014: reserved top rows        */
     double drop_after = 0;
     char session[HMI_SESSION_MAX];
     char client_id[HMI_SESSION_MAX * 2];
@@ -355,6 +358,13 @@ int main(int argc, char **argv)
             const char *r = argv[++i];
             display_hz = !strcmp(r, "event") ? 0 : (uint32_t)atoi(r);
         }
+        else if (!strcmp(argv[i], "--statusbar") && i + 1 < argc) {
+            statusbar = atoi(argv[++i]);      /* 0 = use the whole panel */
+            if (statusbar < 0 || statusbar > 200) {
+                fprintf(stderr, "hmi: --statusbar %d out of range 0..200\n", statusbar);
+                return 2;
+            }
+        }
         else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(argv[0]); return 0; }
         else { fprintf(stderr, "unknown argument: %s\n", argv[i]); usage(argv[0]); return 5; }
     }
@@ -373,7 +383,7 @@ int main(int argc, char **argv)
     lv_tick_set_cb(tick_cb);
 
     struct fbdev_port fb;
-    if (fbdev_port_init_ex(&fb, fb_node, 80, display_mode, display_hz) != 0) {
+    if (fbdev_port_init_ex(&fb, fb_node, 80, display_mode, display_hz, statusbar) != 0) {
         fprintf(stderr, "hmi: framebuffer port failed\n");
         return 3;
     }
@@ -389,6 +399,7 @@ int main(int argc, char **argv)
         ev.max_x = (int32_t)fb.xres - 1;
         ev.max_y = (int32_t)fb.yres - 1;
     }
+    evdev_port_set_statusbar(&ev, statusbar);
     evdev_port_attach_indev(&ev, fb.disp);
 
     hmi_model_init(&g_model, session);

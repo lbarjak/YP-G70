@@ -33,7 +33,8 @@ REMOTE_DUMP  := $(REMOTE_DIR)/fbdump
 REMOTE_PID   := $(REMOTE_DIR)/lvgl_smoke.pid
 RUN_SECONDS  ?= 10
 
-SRCS      := src/main.c src/fbdev_port.c src/evdev_port.c src/evdev_decode.c src/evdev_replay.c
+SRCS      := src/main.c src/fbdev_port.c src/evdev_port.c src/evdev_decode.c src/evdev_replay.c \
+             src/viewport.c
 LVGL_SRCS := $(shell find third_party/lvgl/src -name '*.c' 2>/dev/null)
 ALL_SRCS  := $(SRCS) $(LVGL_SRCS)
 OBJS      := $(patsubst %.c,$(OBJDIR)/%.o,$(ALL_SRCS))
@@ -43,7 +44,8 @@ HMI_SRCS   := apps/hmi/main.c apps/hmi/hmi_model.c apps/hmi/hmi_net.c apps/hmi/h
 HMI_APP    := $(BUILD)/mqtt_hmi
 HMI_OBJS   := $(patsubst %.c,$(OBJDIR)/%.o,$(HMI_SRCS))
 SHARED_OBJS := $(OBJDIR)/src/fbdev_port.o $(OBJDIR)/src/evdev_port.o \
-               $(OBJDIR)/src/evdev_decode.o $(OBJDIR)/src/evdev_replay.o
+               $(OBJDIR)/src/evdev_decode.o $(OBJDIR)/src/evdev_replay.o \
+               $(OBJDIR)/src/viewport.o
 LVGL_OBJS  := $(patsubst %.c,$(OBJDIR)/%.o,$(LVGL_SRCS))
 MQTT_OBJ   := $(OBJDIR)/third_party/mqtt-c/src/mqtt.o
 SIM        := $(BUILD)/mqtt_relay_sim
@@ -195,18 +197,27 @@ HOSTCC   := gcc
 TEST_BIN := $(BUILD)/test_evdev_decode
 HMI_TEST := $(BUILD)/test_hmi_model
 PAGE_TEST := $(BUILD)/test_fbdev_page
+VP_TEST   := $(BUILD)/test_viewport
 
 $(TEST_BIN): tests/host/test_evdev_decode.c src/evdev_decode.c src/evdev_decode.h
 	@mkdir -p $(BUILD)
 	@printf "host test build: %s\n" "$@"
 	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Isrc -o $@ tests/host/test_evdev_decode.c src/evdev_decode.c
 
-test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST)
+test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST)
 	@$(TEST_BIN)
 	@echo
 	@$(HMI_TEST)
 	@echo
 	@$(PAGE_TEST)
+	@echo
+	@$(VP_TEST)
+
+# Viewport: clipping, coordinate mapping and boundary release (TASK-014).
+$(VP_TEST): tests/host/test_viewport.c src/viewport.c src/viewport.h
+	@mkdir -p $(BUILD)
+	@printf "host test build: %s\n" "$@"
+	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Isrc -o $@ tests/host/test_viewport.c src/viewport.c
 
 # Framebuffer page arithmetic: pure functions, real device geometry.
 $(PAGE_TEST): tests/host/test_fbdev_page.c src/fbdev_page.c src/fbdev_page.h
@@ -228,7 +239,8 @@ $(FBDUMP): tools/fbdump.c
 
 # force a rebuild of LVGL objects when the configuration changes
 $(OBJDIR)/src/main.o $(OBJDIR)/src/fbdev_port.o $(OBJDIR)/src/evdev_port.o \
-$(OBJDIR)/src/evdev_decode.o $(OBJDIR)/src/evdev_replay.o: config/lv_conf.h third_party/lvgl/lv_version.h
+$(OBJDIR)/src/evdev_decode.o $(OBJDIR)/src/evdev_replay.o $(OBJDIR)/src/viewport.o: \
+    config/lv_conf.h third_party/lvgl/lv_version.h
 
 $(HMI_OBJS): config/lv_conf.h third_party/lvgl/lv_version.h apps/hmi/hmi_model.h apps/hmi/hmi_net.h
 $(STAB_OBJS): config/lv_conf.h third_party/lvgl/lv_version.h src/fbdev_port.h src/fbdev_page.h

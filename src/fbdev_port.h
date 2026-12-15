@@ -28,6 +28,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "lvgl.h"
+#include "viewport.h"
 
 enum fbdev_mode {
     FBDEV_MODE_DIRECT = 0,
@@ -48,6 +49,12 @@ struct fbdev_port {
     char fix_id[16];
 
     lv_display_t *disp;
+
+    /* --- TASK-014 viewport: the top rows belong to the framework --------- */
+    int y_offset;              /* reserved rows at the top (status bar)      */
+    int view_h;                /* rows the application owns (yres-y_offset)  */
+    uint64_t guard_blocks;     /* writes refused for touching reserved rows  */
+    struct viewport vp;        /* the same numbers, for the flush path       */
 
     /* --- TASK-007 display stabilization ---------------------------------- */
     int mode;
@@ -81,9 +88,16 @@ int fbdev_port_init(struct fbdev_port *p, const char *node, int buf_lines);
 
 /* Same, with an explicit write strategy. mode is an enum fbdev_mode;
  * refresh_hz caps the presenter (0 = event driven, 5 = five frames a second).
- * FBDEV_MODE_SHADOW allocates the shadow buffer and fails (-3) if it cannot. */
+ * FBDEV_MODE_SHADOW allocates the shadow buffer and fails (-3) if it cannot.
+ * y_offset reserves the top rows of the panel for the framework (0 = none). */
 int fbdev_port_init_ex(struct fbdev_port *p, const char *node, int buf_lines,
-                       int mode, uint32_t refresh_hz);
+                       int mode, uint32_t refresh_hz, int y_offset);
+
+/* Same, with the status-bar strip reserved: LVGL gets xres x (yres - y_offset),
+ * every framebuffer write is shifted down by y_offset, and nothing below that
+ * line is ever touched in either page. y_offset 0 keeps the old behaviour. */
+int fbdev_port_init_viewport(struct fbdev_port *p, const char *node, int buf_lines,
+                             int mode, uint32_t refresh_hz, int y_offset);
 
 /* Unmaps and closes. Safe to call twice. */
 void fbdev_port_close(struct fbdev_port *p);

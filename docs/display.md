@@ -25,6 +25,32 @@ Everything is discovered with `FBIOGET_VSCREENINFO` / `FBIOGET_FSCREENINFO`;
 nothing is hard-coded. `fb1`–`fb4` have no backing memory (`smem_start=0`) and
 must not be touched.
 
+## Viewport: the status bar is not ours (TASK-014)
+
+The top **38 rows** of the panel belong to the Android status bar. The
+application owns rows `[38, 800)`, i.e. a **480 × 762** surface, and:
+
+- `lv_display_create()` is called with 480 × 762, so LVGL never sees the strip;
+- every flush and every full-frame blit is shifted down by `y_offset`
+  (`fbdev_port_init_ex(..., y_offset)`), and `viewport_rows()` guarantees the
+  first row written is never below `y_offset`, in **either** framebuffer page;
+- a write that would touch the strip is refused and counted as `guard_blocks`
+  (0 in every run so far);
+- touch coordinates are shifted the other way (`evdev_port_set_statusbar()`), a
+  press that starts in the strip is dropped, and a press that leaves the surface
+  is **released at the boundary** so no widget can be left stuck.
+
+`src/viewport.c` holds the arithmetic and the touch state machine, free of LVGL
+and ioctls, and `tests/host/test_viewport.c` (41 checks) covers mapping, clipping
+and boundary release. The HMI defaults are now `--display shadow --refresh 5
+--statusbar 38`; `--statusbar 0` restores full-screen drawing, and
+`--display direct` restores the legacy write path.
+
+Measured on the device with the display-only harness: 39–40 blits in 8 s at 5 Hz,
+`guard_blocks=0`, and the status-bar rows (0–37 and 800–837) hash-identical before
+and after the run. One run also observed a real `page_switch` — the first time the
+driver flipped pages — and the blit followed it correctly.
+
 ## Two write strategies (`src/fbdev_port.c`)
 
 `FBDEV_MODE_DIRECT` (default, unchanged behaviour): every LVGL flush copies its

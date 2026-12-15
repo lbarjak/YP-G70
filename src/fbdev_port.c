@@ -1,6 +1,7 @@
 /* see fbdev_port.h */
 #include "fbdev_port.h"
 #include "fbdev_page.h"
+#include "viewport.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -64,23 +65,37 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
     p->flush_calls++;
     p->flush_bytes += (uint64_t)w * (uint64_t)h * 4u;
 
+    /* TASK-014: the application owns rows [y_offset, yres); the strip above it
+     * belongs to the Android status bar and must stay untouched in every page. */
+    int first_row = 0, rows = 0;
+    if (!viewport_rows(&p->vp, area->y1, h, &first_row, &rows) || rows <= 0) {
+        p->guard_blocks++;
+        lv_display_flush_ready(disp);
+        return;
+    }
+    if (first_row < p->y_offset) {   /* cannot happen; refuse rather than trust */
+        p->guard_blocks++;
+        lv_display_flush_ready(disp);
+        return;
+    }
+
     if (p->mode == FBDEV_MODE_SHADOW && p->shadow) {
-        /* Composite into the coherent frame; presenting happens later, at the
+        /* Composite into the coherent surface; presenting happens later, at the
          * bounded rate, from the application loop. */
         fbdev_copy_rows(p->shadow, (size_t)p->xres * 4,
                         (uint32_t)area->x1, (uint32_t)area->y1,
-                        px_map, src_stride, (uint32_t)w, (uint32_t)h,
-                        p->xres, p->yres);
+                        px_map, src_stride, (uint32_t)w, (uint32_t)rows,
+                        p->xres, p->view_h);
         p->shadow_dirty = 1;
     } else {
         /* Direct mode: write the area into the page that is on screen now.
          * Reading yoffset costs one ioctl, and without it a page flip would
-         * make us draw into the buffer nobody is looking at (TASK-004 §5). */
+         * make us draw into the buffer nobody is looking at (TASK-004 5). */
         uint32_t base = p->pages > 1 ? current_page(p) : 0;
         if (base + (size_t)p->yres * p->line_length > p->map_len) base = 0;
         fbdev_copy_rows(p->map + base, p->line_length,
-                        (uint32_t)area->x1, (uint32_t)area->y1,
-                        px_map, src_stride, (uint32_t)w, (uint32_t)h,
+                        (uint32_t)area->x1, (uint32_t)first_row,
+                        px_map, src_stride, (uint32_t)w, (uint32_t)rows,
                         p->xres, p->yres);
     }
 
@@ -122,19 +137,30 @@ int fbdev_port_present(struct fbdev_port *p)
     const int64_t t0 = now_us();
     const size_t src_stride = (size_t)p->xres * 4;
 
+    /* Blit the application surface only: rows [y_offset, yres) of the page.
+     * The reserved strip at the top is never written, in either page. */
+    const size_t top = (size_t)p->y_offset * p->line_length;
+    const size_t view_bytes = (size_t)p->view_h * p->line_length;
+
+    if (top + view_bytes > page_bytes) {
+        p->guard_blocks++;
+        p->present_skips++;
+        return 0;
+    }
+
     if (p->line_length == src_stride) {
-        /* Stride matches: the page is one contiguous block. */
-        memcpy(p->map + base, p->shadow, page_bytes);
+        /* Stride matches: the application surface is one contiguous block. */
+        memcpy(p->map + base + top, p->shadow, view_bytes);
     } else {
-        for (uint32_t row = 0; row < p->yres; row++) {
-            memcpy(p->map + base + (size_t)row * p->line_length,
+        for (uint32_t row = 0; row < (uint32_t)p->view_h; row++) {
+            memcpy(p->map + base + top + (size_t)row * p->line_length,
                    p->shadow + (size_t)row * src_stride, src_stride);
         }
     }
     const int64_t dt = now_us() - t0;
 
     p->present_blits++;
-    p->present_bytes += page_bytes;
+    p->present_bytes += view_bytes;
     p->present_us_total += (uint64_t)dt;
     if ((uint64_t)dt > p->present_us_max) p->present_us_max = (uint64_t)dt;
     p->last_present_us = now;
@@ -145,16 +171,17 @@ int fbdev_port_present(struct fbdev_port *p)
 
 int fbdev_port_init(struct fbdev_port *p, const char *node, int buf_lines)
 {
-    return fbdev_port_init_ex(p, node, buf_lines, FBDEV_MODE_DIRECT, 0);
+    return fbdev_port_init_ex(p, node, buf_lines, FBDEV_MODE_DIRECT, 0, 0);
 }
 
 int fbdev_port_init_ex(struct fbdev_port *p, const char *node, int buf_lines,
-                       int mode, uint32_t refresh_hz)
+                       int mode, uint32_t refresh_hz, int y_offset)
 {
     memset(p, 0, sizeof(*p));
     p->fd = -1;
     p->mode = mode;
     p->refresh_hz = refresh_hz;
+    p->y_offset = y_offset > 0 ? y_offset : 0;
 
     if (buf_lines < 1) buf_lines = 80;
 
@@ -210,6 +237,13 @@ int fbdev_port_init_ex(struct fbdev_port *p, const char *node, int buf_lines,
 
     p->pages = fbdev_page_count(p->yres, p->yres_virtual);
 
+    if (p->y_offset >= (int)p->yres) {
+        fprintf(stderr, "fbdev: y_offset %d does not fit in %u rows\n", p->y_offset, p->yres);
+        goto fail;
+    }
+    p->view_h = (int)p->yres - p->y_offset;
+    viewport_init(&p->vp, (int)p->xres, (int)p->yres, p->y_offset);
+
     /* Start on the page the driver is showing, never on a guessed one. */
     size_t start = fbdev_page_offset(p->yres, p->yres_virtual, vi.yoffset,
                                      p->line_length, p->map_len);
@@ -229,7 +263,7 @@ int fbdev_port_init_ex(struct fbdev_port *p, const char *node, int buf_lines,
     }
 
     if (p->mode == FBDEV_MODE_SHADOW) {
-        p->shadow_bytes = (size_t)p->xres * (size_t)p->yres * 4;
+        p->shadow_bytes = (size_t)p->xres * (size_t)p->view_h * 4;
         p->shadow = calloc(1, p->shadow_bytes);
         if (!p->shadow) {
             fprintf(stderr, "fbdev: cannot allocate %u byte shadow buffer\n",
@@ -238,7 +272,7 @@ int fbdev_port_init_ex(struct fbdev_port *p, const char *node, int buf_lines,
         }
     }
 
-    p->disp = lv_display_create((int32_t)p->xres, (int32_t)p->yres);
+    p->disp = lv_display_create((int32_t)p->xres, (int32_t)p->view_h);
     if (!p->disp) {
         fprintf(stderr, "fbdev: lv_display_create failed\n");
         goto fail;
@@ -255,6 +289,12 @@ int fbdev_port_init_ex(struct fbdev_port *p, const char *node, int buf_lines,
 fail:
     fbdev_port_close(p);
     return p->shadow ? -3 : -2;
+}
+
+int fbdev_port_init_viewport(struct fbdev_port *p, const char *node, int buf_lines,
+                             int mode, uint32_t refresh_hz, int y_offset)
+{
+    return fbdev_port_init_ex(p, node, buf_lines, mode, refresh_hz, y_offset);
 }
 
 void fbdev_port_close(struct fbdev_port *p)
@@ -289,8 +329,11 @@ void fbdev_port_stats(const struct fbdev_port *p)
            (unsigned long long)p->present_skips, (unsigned long long)p->present_bytes);
     printf("fbdev: present_us avg=%llu max=%llu\n",
            (unsigned long long)avg, (unsigned long long)p->present_us_max);
-    printf("fbdev: page_switches=%llu page_errors=%llu\n",
-           (unsigned long long)p->page_switches, (unsigned long long)p->page_errors);
+    printf("fbdev: page_switches=%llu page_errors=%llu guard_blocks=%llu\n",
+           (unsigned long long)p->page_switches, (unsigned long long)p->page_errors,
+           (unsigned long long)p->guard_blocks);
+    printf("fbdev: viewport=y_offset %d view_h=%d panel_h=%u\n",
+           p->y_offset, p->view_h, p->yres);
 }
 
 void fbdev_port_print(const struct fbdev_port *p)

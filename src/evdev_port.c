@@ -127,15 +127,36 @@ static void read_cb(lv_indev_t *indev, lv_indev_data_t *data)
         frame.pressed = p->st.pressed;
     }
 
-    if (frame.x < 0) frame.x = 0;
-    if (frame.y < 0) frame.y = 0;
-    if (frame.x > p->max_x) frame.x = p->max_x;
-    if (frame.y > p->max_y) frame.y = p->max_y;
+    int lx = 0, ly = 0, lp = frame.pressed;
 
-    data->point.x = frame.x;
-    data->point.y = frame.y;
-    data->state = frame.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    if (p->vp_on) {
+        viewport_touch(&p->vp, frame.x, frame.y, frame.pressed, &lx, &ly, &lp);
+    } else {
+        if (frame.x < 0) frame.x = 0;
+        if (frame.y < 0) frame.y = 0;
+        if (frame.x > p->max_x) frame.x = p->max_x;
+        if (frame.y > p->max_y) frame.y = p->max_y;
+        lx = frame.x;
+        ly = frame.y;
+    }
+
+    data->point.x = lx;
+    data->point.y = ly;
+    data->state = lp ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
     data->continue_reading = evdev_frames_pending(&p->st) > 0;
+}
+
+void evdev_port_set_statusbar(struct evdev_port *p, int y_offset)
+{
+    if (!p) return;
+    if (y_offset <= 0) {
+        p->vp_on = 0;
+        return;
+    }
+    viewport_init(&p->vp, (int)p->max_x + 1, (int)p->max_y + 1, y_offset);
+    p->vp_on = 1;
+    printf("evdev: viewport reserved top %d rows, app surface %dx%d\n",
+           y_offset, p->vp.width, p->vp.height);
 }
 
 void evdev_port_attach_indev(struct evdev_port *p, lv_display_t *disp)

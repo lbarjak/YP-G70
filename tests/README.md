@@ -26,7 +26,8 @@ tests/
 └── host/                runs on the development host, not on the device
     ├── test_evdev_decode.c   decoder: trace replay, queue, BTN_TOUCH paths
     ├── test_hmi_model.c      relay HMI state machine and payload parsing
-    └── test_fbdev_page.c     framebuffer page arithmetic, clipping, row copy
+    ├── test_fbdev_page.c     framebuffer page arithmetic, clipping, row copy
+    └── test_viewport.c       status-bar viewport: mapping, clipping, boundary release
 ```
 
 ## Why the freestanding sources are symlinks
@@ -62,6 +63,14 @@ $ make -C tests/freestanding/hello && make -C tests/freestanding/draw \
   dependency. See `docs/mqtt.md`.
 - The host test needs the repository root as the working directory: it opens
   `tests/traces/...` by relative path (`make test` does this correctly).
+
+## Viewport tests
+
+`test_viewport.c` covers the 480x800 panel with the top 38 rows reserved: the
+inside/outside decision, `panel_y - 38` mapping with clamping, the touch state
+machine (press in the strip is dropped, a press dragged out is released at the
+boundary, a release is always delivered once a press was), and a sweep asserting
+that no flush rectangle can ever name a row above 38 or past row 799.
 
 ## Framebuffer page tests
 

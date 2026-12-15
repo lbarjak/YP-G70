@@ -115,6 +115,14 @@ at a bounded rate. Costs, page handling and the measured Android takeover are in
     make run-stab SHADOW=0            # legacy direct mode
     make stop-stab
 
+## Boot research (closed)
+
+Native Linux boot without flashing internal flash was investigated across
+TASK-010…013 and is closed: the boot ROM's primary source is resistor-strapped,
+the SD slot is only a fallback channel, USB boot is debug-only by vendor
+documentation, and `kexec` is not compiled into the running kernel and would need
+root. See `docs/boot-research-conclusion.md`.
+
 ## Root, variants and recovery
 
 Rooting is not assumed and not attempted. The device is an 8 GB international

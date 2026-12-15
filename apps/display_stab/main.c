@@ -11,6 +11,7 @@
  *   --buf-lines N            partial render buffer height (default 80)
  *   --fb NODE                framebuffer node (default /dev/graphics/fb0)
  *   --pidfile PATH           where to leave the pid for the emergency stop
+ *   --statusbar N            reserve the top N rows (TASK-014 viewport check)
  *
  * The pattern: a full-width gradient band that moves every tick (so a torn
  * frame is obvious), a counter, and a static grid that must never break up.
@@ -167,6 +168,7 @@ static void usage(const char *argv0)
            "  --buf-lines N          partial render buffer rows, default 80\n"
            "  --fb NODE              framebuffer node, default /dev/graphics/fb0\n"
            "  --pidfile PATH         pid file, default /data/local/tmp/display_stab.pid\n"
+           "  --statusbar N          reserve the top N panel rows (default 0)\n"
            "This program does no networking and opens no input device.\n", argv0);
 }
 
@@ -178,6 +180,7 @@ int main(int argc, char **argv)
     int seconds = 10;
     int buf_lines = 80;
     const char *pidfile = "/data/local/tmp/display_stab.pid";
+    int statusbar = 0;
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--mode") && i + 1 < argc) {
@@ -197,6 +200,8 @@ int main(int argc, char **argv)
             fb_node = argv[++i];
         } else if (!strcmp(argv[i], "--pidfile") && i + 1 < argc) {
             pidfile = argv[++i];
+        } else if (!strcmp(argv[i], "--statusbar") && i + 1 < argc) {
+            statusbar = atoi(argv[++i]);
         } else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
             usage(argv[0]);
             return 0;
@@ -222,16 +227,16 @@ int main(int argc, char **argv)
     lv_tick_set_cb(tick_cb);
 
     struct fbdev_port fb;
-    int rc = fbdev_port_init_ex(&fb, fb_node, buf_lines, mode, refresh_hz);
+    int rc = fbdev_port_init_ex(&fb, fb_node, buf_lines, mode, refresh_hz, statusbar);
     if (rc != 0) {
         printf("display_stab: framebuffer init failed (%d)\n", rc);
         return 1;
     }
 
     fbdev_port_print(&fb);
-    printf("display_stab: mode=%s refresh=%s seconds=%d\n",
+    printf("display_stab: mode=%s refresh=%s seconds=%d statusbar=%d view=%dx%d\n",
            mode == FBDEV_MODE_SHADOW ? "shadow" : "direct",
-           refresh_hz ? "limited" : "event", seconds);
+           refresh_hz ? "limited" : "event", seconds, statusbar, fb.xres, fb.view_h);
 
     struct ui u;
     memset(&u, 0, sizeof u);

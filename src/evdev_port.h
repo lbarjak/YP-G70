@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include "lvgl.h"
 #include "evdev_decode.h"
+#include "viewport.h"
 
 struct evdev_port {
     int fd;
@@ -29,6 +30,12 @@ struct evdev_port {
 
     struct evdev_state st;  /* decoder state, unit-testable on the host */
 
+    /* TASK-014: the panel is taller than the application surface; touches that
+     * land in the reserved strip are not presses, and a press that leaves the
+     * surface is released at the boundary. */
+    struct viewport vp;
+    int vp_on;
+
     lv_indev_t *indev;
 };
 
@@ -45,6 +52,11 @@ void evdev_port_close(struct evdev_port *p);
 
 /* Installs the LVGL pointer indev that reads from this port. */
 void evdev_port_attach_indev(struct evdev_port *p, lv_display_t *disp);
+
+/* Reserves the top y_offset rows of the panel for the framework. Touches in the
+ * strip are ignored and coordinate mapping is shifted by -y_offset. y_offset 0
+ * disables the viewport and keeps the raw panel coordinates. */
+void evdev_port_set_statusbar(struct evdev_port *p, int y_offset);
 
 /* One-line capability report. */
 void evdev_port_print(const struct evdev_port *p);
