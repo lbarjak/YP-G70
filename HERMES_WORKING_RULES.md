@@ -140,3 +140,28 @@ application environment using the existing kernel.
 
 Generalization to other Android devices will follow
 practical experience with the reference platform.
+
+## 11. Task completion signal
+
+Every task ends with an audible signal on the development host (T590), played
+**after** the report has been committed and pushed:
+
+- Success: play the sound once.
+
+      pw-play /usr/share/sounds/freedesktop/stereo/audio-volume-change.oga
+
+- Blocked or failed task: play it three times, separated by a short pause.
+
+      for i in 1 2 3; do
+          pw-play /usr/share/sounds/freedesktop/stereo/audio-volume-change.oga
+          sleep 0.5
+      done
+
+Rules around it:
+
+- The signal follows the report, never replaces it. If report publication
+  failed, the task is not successful, whatever the sound does.
+- If the player is unavailable, fails, or the host has no audio device, report
+  that explicitly; it must not mask or delay the task status. The final
+  response line is still KÉSZ or ELAKADT.
+- No package installation to make the sound work.
