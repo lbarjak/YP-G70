@@ -5,7 +5,8 @@
 - **Date:** 2026-12-16 (CET)
 - **Subject:** `embedded-linux-arm-probing` — the one learned skill in this profile
 - **Published copy:** `reports/skills/embedded-linux-arm-probing/`
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `6a18974` (the commit that introduced these reports;
+  the follow-up commit only replaces this placeholder with the identifier)
 
 The skill was **not modified** for this review: no patch, no rename, no deletion.
 

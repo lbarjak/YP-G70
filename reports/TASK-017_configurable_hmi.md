@@ -6,7 +6,8 @@
 - **Device:** Samsung YP-G70, `GINGERBREAD.XXKPL`, 480×800 panel, 480×762 viewport
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/configurable-hmi` (from `feature/multi-relay-hmi`, **not merged**)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `6a18974` (the commit that introduced these reports;
+  the follow-up commit only replaces this placeholder with the identifier)
 
 ## 1. Owner validation recorded (TASK-016)
 
