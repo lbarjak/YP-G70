@@ -162,7 +162,7 @@ git push origin main --follow-tags                   # no force, ever
 
 Notes for the reviewer:
 
-- The history is **linear**: 60 commits ahead of `main`, 20 stacked feature branches,
+- The history is **linear**: 67 commits ahead of `main`, 20 stacked feature branches,
   no merges and no rewrites. `--ff-only` will succeed; if it ever refuses, that is a
   signal to stop and look, not to force.
 - Nothing is deleted: the feature branches stay as the per-task record.
@@ -177,6 +177,15 @@ Notes for the reviewer:
 5. Partial restoration after exit is expected; Home repaints.
 6. Not safety-rated; the project must not control anything where a wrong command harms.
 7. First build needs network (pinned fetches), with retry and a full-clone fallback.
+
+### 8.1 One process note
+
+The first attempt to commit this report produced a commit whose message was a fragment
+of shell code — a nested-heredoc mistake, not a content change. That commit had **not
+been pushed**, so it was amended in place (message only, identical tree) before the
+push, and the final history contains no rewritten shared commit. It is recorded here
+because "never rewrite shared history" is the rule, and the exception was a local,
+unpushed object.
 
 ## 10. What this task did not do
 
