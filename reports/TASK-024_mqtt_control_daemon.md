@@ -4,8 +4,8 @@
 MQTT, using the existing `hmi_launch`, with no arbitrary command surface.
 **Branch:** `feature/mqtt-control-daemon` (from `feature/android-launcher-research`
 `e98ae1b`; not merged, not tagged).
-**Commit:** the commit that adds this report; its identifier is recorded in the
-follow-up commit, because a commit cannot cite its own hash.
+**Commit:** `2233490` (deliverable: daemon, tests, docs, report), cited by the
+follow-up commit that records it — a commit cannot cite its own hash.
 
 ## 1. What was built
 
