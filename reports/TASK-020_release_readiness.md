@@ -133,6 +133,27 @@ failing build still printed the success marker. `set -o pipefail` and an explici
 `BUILD_FAILED` exit fixed that; it is worth stating because a green check that cannot
 go red is worse than no check.
 
+### 4.1 One run failed in the dependency fetch, not in the build
+
+The second run of the check died before compiling anything:
+
+```
+fatal: could not open '.git/objects/pack/tmp_pack_ggzSjT' for reading: No such file or directory
+fatal: fetch-pack: invalid index-pack output
+fatal: could not fetch 8996730328defbf5c6aa36a999a1fb697125e9ea from promisor remote
+make: *** [Makefile:101: build] Error 128
+```
+
+A `--filter=blob:none` clone is a *promisor* clone: objects are fetched lazily, and if
+that transfer fails the tree is left half-cloned with no retry. `scripts/fetch_lvgl.sh`
+now retries the filtered clone three times with backoff, then falls back to a full
+clone, and still asserts the pinned commit before returning. Verified by running the
+fetch into a scratch `DEST`, which produced `lvgl: ready, version 9.2.2, commit
+7f07a12…`.
+
+A first build therefore needs network access, and a bad link now fails with a clear
+message after bounded retries instead of a dangling promisor error.
+
 ## 5. Host test results
 
 ```

@@ -26,11 +26,40 @@ fi
 
 echo "lvgl: fetching $LVGL_TAG ($LVGL_COMMIT)"
 mkdir -p "$(dirname "$DEST")"
-# --filter keeps the download small; the pinned commit is then fetched directly
-# so the checkout does not depend on branch/tag movement.
-git clone --filter=blob:none --no-checkout "$LVGL_REPO" "$DEST"
-git -C "$DEST" fetch --depth 1 origin "$LVGL_COMMIT"
-git -C "$DEST" checkout --detach "$LVGL_COMMIT"
+
+# --filter keeps the download small, but a partial ("promisor") clone can fail
+# mid-transfer on a flaky link: `invalid index-pack output`, then
+# `could not fetch <sha> from promisor remote`. That happened once during a
+# release check and left a half-cloned tree behind. Retry the filtered clone, then
+# fall back to a full clone, which needs no lazy fetching at all.
+fetch_filtered() {
+    rm -rf "$DEST"
+    git clone --filter=blob:none --no-checkout "$LVGL_REPO" "$DEST" &&
+        git -C "$DEST" fetch --depth 1 origin "$LVGL_COMMIT" &&
+        git -C "$DEST" checkout --detach "$LVGL_COMMIT"
+}
+
+ok=0
+attempt=1
+while [ "$attempt" -le 3 ]; do
+    if fetch_filtered; then
+        ok=1
+        break
+    fi
+    echo "lvgl: filtered clone attempt $attempt failed" >&2
+    sleep $((attempt * 2))
+    attempt=$((attempt + 1))
+done
+
+if [ "$ok" -ne 1 ]; then
+    echo "lvgl: falling back to a full clone (no partial fetch)" >&2
+    rm -rf "$DEST"
+    if ! git clone "$LVGL_REPO" "$DEST" ||
+        ! git -C "$DEST" checkout --detach "$LVGL_COMMIT"; then
+        echo "lvgl: ERROR could not fetch the pinned commit" >&2
+        exit 1
+    fi
+fi
 
 have=$(git -C "$DEST" rev-parse HEAD)
 if [ "$have" != "$LVGL_COMMIT" ]; then
