@@ -6,7 +6,8 @@
 - **Device:** Samsung YP-G70, `GINGERBREAD.XXKPL`, 480×800 panel
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/sleep-investigation` (from `feature/configurable-hmi`, **not merged**)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `8c2dff1` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 ## 1. Owner validation recorded (TASK-017)
 
