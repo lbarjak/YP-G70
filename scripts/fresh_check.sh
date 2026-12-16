@@ -28,13 +28,13 @@ echo "tracked files: $(git ls-files | wc -l)"
 echo "== build + test =="
 # pipefail matters: without it the pipeline's status is tail's and a failing build
 # still prints the success marker. That mistake was made and corrected here.
-if ! make build hmi sim stab test 2>&1 | tail -40; then
+if ! make build hmi launcher sim stab test 2>&1 | tail -40; then
     echo "BUILD_FAILED"
     exit 1
 fi
 
 echo "== artefacts =="
-ls -l build/lvgl_smoke build/mqtt_hmi build/mqtt_relay_sim build/display_stab 2>/dev/null | awk '{print $5, $9}'
+ls -l build/lvgl_smoke build/mqtt_hmi build/hmi_launch build/mqtt_relay_sim build/display_stab 2>/dev/null | awk '{print $5, $9}'
 
 echo "== pins actually used =="
 echo "lvgl:   $(git -C third_party/lvgl rev-parse --short=7 HEAD 2>/dev/null || echo '?')"

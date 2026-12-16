@@ -4,8 +4,8 @@
 Android 2.3.6, with Wi-Fi MQTT.
 **Branch:** `feature/standalone-hmi` (from `production` `90b35c5`; not merged, not
 tagged).
-**Report commit:** `5bcd708` (see the follow-up commit that
-records it).
+**Report commit:** `5bcd708`, with the fresh-checkout row and the device-state
+section added in the follow-up commits that record it.
 
 ## 1. Objective and scope
 
@@ -114,6 +114,7 @@ production, PLC or Node-RED topic was used, and the simulator log contains **no
 | # | Test | Result |
 |---|---|---|
 | 6.1 | `make test` (host) | **PASSED** — 427 checks, 0 failures (36 new launcher checks) |
+| 6.1b | `scripts/fresh_check.sh` (clone of the branch, no `third_party/`, no `build/`) | **VERIFIED** — `make build hmi launcher sim stab test` from scratch, artefacts `hmi_launch` 529 468 B / `mqtt_hmi` 1 184 948 B, pins `7f07a12` / `102e59c`, tree clean, `FRESH_BUILD_OK` |
 | 6.2 | `start` with a good config | **VERIFIED** — `started pid=10684`, ready file written, `hmi: session=10684 tty=0`, `LINK_UP`, `STATE "OFF"`, ready file content `ready pid=10684` |
 | 6.3 | Process survives the starting shell | **VERIFIED** — `status` after 31 s with no shell attached: `RUNNING pid=10684 uptime=31s`; log grew to 4 630 B; `ppid=1`, `sid=10684` |
 | 6.4 | Survives a host-side adb transport restart | **VERIFIED** — `adb kill-server` / `adb start-server` while running: `RUNNING pid=10962 uptime=7s` afterwards |
@@ -198,6 +199,7 @@ adb shell /data/local/tmp/evdev_caps                                            
 adb shell /data/local/tmp/hmi_launch start --config /data/local/tmp/bad.conf    # exit 4
 adb shell /data/local/tmp/hmi_launch start --bin /data/local/tmp/does_not_exist # exit 4
 make start-hmi && make status-hmi && make log-hmi LOG_LINES=4 && make stop-hmi
+./scripts/fresh_check.sh                         # fresh clone: build, tests, clean tree
 ```
 
 ## 10. Owner validation steps
