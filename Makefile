@@ -115,7 +115,13 @@ third_party/mqtt-c/include/mqtt.h:
 # Depend on the fetched header, not on the .c: in a fresh clone neither exists yet and
 # a missing normal prerequisite is a hard error before the fetch rule can run.
 $(MQTT_OBJ): third_party/mqtt-c/include/mqtt.h
-hmi: $(HMI_APP)
+
+# LVGL_OBJS is computed with $(shell find ...) at parse time, so in a fresh clone it
+# is empty until the fetch has run. `build` already re-enters make for that reason;
+# `hmi` and `stab` must do the same or the link fails with every LVGL symbol missing.
+hmi:
+	@./scripts/fetch_lvgl.sh
+	@$(MAKE) --no-print-directory $(HMI_APP)
 
 $(HMI_APP): $(HMI_OBJS) $(SHARED_OBJS) $(PAGE_OBJ) $(LVGL_OBJS) $(MQTT_OBJ)
 	@printf "link: %s\n" "$@"
@@ -125,7 +131,9 @@ $(HMI_APP): $(HMI_OBJS) $(SHARED_OBJS) $(PAGE_OBJ) $(LVGL_OBJS) $(MQTT_OBJ)
 	@echo "hmi: $$(stat -c%s $@) bytes"
 
 # Display stabilization harness: shares the ports and LVGL, no network, no input.
-stab: $(STAB_APP)
+stab:
+	@./scripts/fetch_lvgl.sh
+	@$(MAKE) --no-print-directory $(STAB_APP)
 
 $(STAB_APP): $(STAB_OBJS) $(SHARED_OBJS) $(LVGL_OBJS) $(PAGE_OBJ)
 	@printf "link: %s\n" "$@"
