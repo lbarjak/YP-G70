@@ -18,6 +18,7 @@
 #include "fbdev_port.h"
 #include "evdev_port.h"
 #include "hmi_model.h"
+#include "hmi_outputs.h"
 #include "hmi_net.h"
 #include "relay_button.h"
 #include "relay_view.h"
@@ -68,7 +69,6 @@ static void install_signals(void)
 
 struct ui {
     lv_obj_t *link_label;
-    struct relay_button q2;      /* name + confirmed state, one control */
     lv_obj_t *pending_label;
     lv_obj_t *footer_label;
 
@@ -78,66 +78,85 @@ struct ui {
 };
 
 static struct ui g_ui;
-static struct hmi_model g_model;
+static struct hmi_outputs g_out;                 /* Q1..Q16, one model each */
+static struct relay_button g_btn[HMI_OUTPUT_COUNT];
 static struct hmi_net g_net;
 
-/* The single decision point: what the button shows and whether it accepts a tap.
- * Kept in one function so the click handler and the repaint can never disagree. */
-static struct relay_view_out current_view(void)
+/* LVGL hands the user pointer straight back in the event, so each button knows
+ * which output it belongs to without a lookup by label text. */
+static int g_btn_index[HMI_OUTPUT_COUNT];
+
+#define Q2_MODEL (hmi_outputs_model(&g_out, HMI_OUTPUT_Q2))
+
+/* The single decision point: what one button shows and whether it accepts a tap.
+ * Kept in one function so the click handler and the repaint can never disagree.
+ * An unwired output has no link and no fresh state, so it can only ever be
+ * UNKNOWN and refused - by construction, not by a special case here. */
+static struct relay_view_out view_for(int idx)
 {
+    const struct hmi_model *m = hmi_outputs_model_c(&g_out, idx);
     struct relay_view_in in;
-    in.confirmed   = (enum relay_confirmed)g_model.relay;
-    in.link_up     = g_model.link == HMI_LINK_UP;
-    in.fresh_state = g_model.fresh_state;
-    in.pending     = g_model.pending;
-    in.stale       = g_model.fresh_state &&
-                     (g_model.now - g_model.last_state_at) >= HMI_STALE_S;
-    in.timed_out   = g_model.last_pending_timed_out;
+    memset(&in, 0, sizeof in);
+    if (!m) return relay_view_compute(NULL);
+
+    in.confirmed   = (enum relay_confirmed)m->relay;
+    in.link_up     = m->link == HMI_LINK_UP;
+    in.fresh_state = m->fresh_state;
+    in.pending     = m->pending;
+    in.stale       = m->fresh_state && (m->now - m->last_state_at) >= HMI_STALE_S;
+    in.timed_out   = m->last_pending_timed_out;
     return relay_view_compute(&in);
 }
 
 static void refresh_ui(void)
 {
-    /* one button: name, confirmed state, timeout note, and whether it can be used */
-    struct relay_view_out v = current_view();
-    relay_button_apply(&g_ui.q2, &v);
+    /* every button, every tick: sixteen cheap comparisons, no allocations */
+    for (int i = 0; i < HMI_OUTPUT_COUNT; i++) {
+        struct relay_view_out v = view_for(i);
+        relay_button_apply(&g_btn[i], &v);
+    }
 
-    /* link line */
+    const struct hmi_model *q2 = hmi_outputs_model_c(&g_out, HMI_OUTPUT_Q2);
+    if (!q2) return;
+
+    /* link line - the only output with a contract is Q2, so this is its link */
     char link[96];
-    snprintf(link, sizeof link, "%s   %s:%d", hmi_link_text(&g_model),
+    snprintf(link, sizeof link, "%s   %s:%d", hmi_link_text(q2),
              g_net.cfg.host, g_net.cfg.port);
     if (strcmp(link, g_ui.shown_link) != 0) {
         snprintf(g_ui.shown_link, sizeof g_ui.shown_link, "%s", link);
         lv_label_set_text(g_ui.link_label, link);
         lv_obj_set_style_text_color(g_ui.link_label,
-                                    g_model.link == HMI_LINK_UP ? lv_color_hex(0x66BB6A)
-                                                               : lv_color_hex(0xEF5350), 0);
+                                    q2->link == HMI_LINK_UP ? lv_color_hex(0x66BB6A)
+                                                            : lv_color_hex(0xEF5350), 0);
     }
 
-    /* hint line: why the control is inert, or what a tap will do */
+    /* hint line: Q2 is the only output that can be operated */
+    struct relay_view_out v2 = view_for(HMI_OUTPUT_Q2);
     char pending[96];
-    if (g_model.pending) {
-        snprintf(pending, sizeof pending, "waiting for confirmation (%.0fs timeout)",
+    if (q2->pending) {
+        snprintf(pending, sizeof pending, "Q2: waiting for confirmation (%.0fs timeout)",
                  HMI_PENDING_TIMEOUT_S);
-    } else if (g_model.last_pending_timed_out) {
-        snprintf(pending, sizeof pending, "no confirmation - state unchanged");
-    } else if (v.command_allowed) {
-        snprintf(pending, sizeof pending, "tap to switch %s",
-                 g_model.relay == HMI_RELAY_ON ? "off" : "on");
+    } else if (q2->last_pending_timed_out) {
+        snprintf(pending, sizeof pending, "Q2: no confirmation - state unchanged");
+    } else if (v2.command_allowed) {
+        snprintf(pending, sizeof pending, "Q2: tap to switch %s",
+                 q2->relay == HMI_RELAY_ON ? "off" : "on");
     } else {
-        snprintf(pending, sizeof pending, "%s - command refused",
-                 v.reason[0] ? v.reason : "not permitted");
+        snprintf(pending, sizeof pending, "Q2: %s - command refused",
+                 v2.reason[0] ? v2.reason : "not permitted");
     }
     if (strcmp(pending, g_ui.shown_pending) != 0) {
         snprintf(g_ui.shown_pending, sizeof g_ui.shown_pending, "%s", pending);
         lv_label_set_text(g_ui.pending_label, pending);
     }
 
-    /* footer: session + counters */
+    /* footer: session, Q2 counters, and proof that unwired outputs were asked for
+     * and refused (it stays 0 unless something is misrouted) */
     char footer[128];
-    snprintf(footer, sizeof footer, "session %s  rx %lu dup %lu tx %lu timeouts %lu",
-             g_model.session, g_model.states_rx, g_model.states_dup,
-             g_model.commands_tx, g_model.pending_timeouts);
+    snprintf(footer, sizeof footer, "%s  rx %lu tx %lu to %lu  refused %lu",
+             q2->session, q2->states_rx, q2->commands_tx, q2->pending_timeouts,
+             g_out.rejected_routing);
     if (strcmp(footer, g_ui.shown_footer) != 0) {
         snprintf(g_ui.shown_footer, sizeof g_ui.shown_footer, "%s", footer);
         lv_label_set_text(g_ui.footer_label, footer);
@@ -148,25 +167,27 @@ static void refresh_ui(void)
 
 static void relay_click_cb(lv_event_t *e)
 {
-    (void)e;
+    const int idx = *(const int *)lv_event_get_user_data(e);
 
-    /* Re-check the gate here rather than trusting the button's enabled look:
-     * the model can change between the touch and the handler. */
-    struct relay_view_out v = current_view();
+    /* Re-check the gate here rather than trusting the button's enabled look: the
+     * model can change between the touch and the handler. */
+    struct relay_view_out v = view_for(idx);
     if (!v.command_allowed) {
-        printf("hmi: tap refused (%s)\n", v.reason[0] ? v.reason : "not permitted");
+        printf("hmi: tap on %s refused (%s)\n", hmi_outputs_name(&g_out, idx),
+               v.reason[0] ? v.reason : "not permitted");
         refresh_ui();
         return;
     }
 
-    /* Ask for the opposite of the confirmed state. */
-    int want_on = (g_model.relay != HMI_RELAY_ON);
-    if (!hmi_model_command(&g_model, want_on)) return;
+    const struct hmi_model *m = hmi_outputs_model_c(&g_out, idx);
+    const int want_on = (m->relay != HMI_RELAY_ON);
+    if (!hmi_outputs_command(&g_out, idx, want_on)) return;
 
     if (!hmi_net_send_command(&g_net, want_on)) {
         printf("hmi: command %s not queued (worker busy)\n", want_on ? "true" : "false");
     } else {
-        printf("hmi: command %s queued\n", want_on ? "true" : "false");
+        printf("hmi: command %s queued for %s\n", want_on ? "true" : "false",
+               hmi_outputs_name(&g_out, idx));
     }
     refresh_ui();
 }
@@ -186,21 +207,21 @@ static void ui_timer_cb(lv_timer_t *t)
         switch (ev.type) {
         case HMI_EV_LINK_UP:
             printf("hmi: LINK_UP\n");
-            hmi_model_link_up(&g_model);
+            hmi_outputs_link_up(&g_out, HMI_OUTPUT_Q2);
             break;
         case HMI_EV_LINK_DOWN:
             printf("hmi: LINK_DOWN\n");
-            hmi_model_link_down(&g_model);
+            hmi_outputs_link_down(&g_out, HMI_OUTPUT_Q2);
             break;
         case HMI_EV_STATE:
             printf("hmi: STATE \"%s\"\n", ev.payload);
-            if (!hmi_model_on_state(&g_model, ev.payload, strlen(ev.payload))) {
+            if (!hmi_outputs_state(&g_out, HMI_OUTPUT_Q2, ev.payload, strlen(ev.payload))) {
                 printf("hmi: malformed state payload ignored\n");
             }
             break;
         case HMI_EV_AVAIL:
             printf("hmi: AVAILABILITY \"%s\"\n", ev.payload);
-            hmi_model_on_availability(&g_model, ev.payload, strlen(ev.payload));
+            hmi_outputs_availability(&g_out, HMI_OUTPUT_Q2, ev.payload, strlen(ev.payload));
             break;
         case HMI_EV_NOTE:
             printf("hmi: note: %s\n", ev.payload);
@@ -208,7 +229,7 @@ static void ui_timer_cb(lv_timer_t *t)
         }
     }
 
-    hmi_model_tick(&g_model, mono_s());
+    hmi_outputs_tick(&g_out, mono_s());
     refresh_ui();
 }
 
@@ -230,35 +251,49 @@ static void build_ui(void)
     lv_obj_set_style_bg_color(scr, lv_color_hex(0x101820), 0);
     lv_obj_set_style_text_color(scr, lv_color_hex(0xE8EEF6), 0);
 
-    lv_obj_t *title = plain_label(scr, "Q2 Relay - Simulated", &lv_font_montserrat_20, 0xE8EEF6);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 14);
+    lv_obj_t *title = plain_label(scr, "Relay outputs - Q2 wired", &lv_font_montserrat_20, 0xE8EEF6);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
 
     g_ui.link_label = plain_label(scr, "OFFLINE", &lv_font_montserrat_14, 0xEF5350);
-    lv_obj_align(g_ui.link_label, LV_ALIGN_TOP_MID, 0, 46);
+    lv_obj_align(g_ui.link_label, LV_ALIGN_TOP_MID, 0, 40);
 
-    /* The one control: name and confirmed state in a single button. */
-    relay_button_init(&g_ui.q2, scr, "Q2", 400, 240, relay_click_cb, NULL);
-    lv_obj_align(g_ui.q2.btn, LV_ALIGN_TOP_MID, 0, 88);
+    /* 4x4 grid: 4*112 + 3*6 = 466 wide, 64..530 tall, inside the 480x762 viewport.
+     * Every output gets a real button; only Q2 is ever anything but UNKNOWN,
+     * because only Q2 has a model that anything feeds. */
+    const int cell = 116, gap = 4, margin = 2, top = 62;
+    for (int i = 0; i < HMI_OUTPUT_COUNT; i++) {
+        const int col = i % 4, row = i / 4;
+        g_btn_index[i] = i;
+        relay_button_init(&g_btn[i], scr, hmi_outputs_name(&g_out, i),
+                          cell, cell, 1, relay_click_cb, &g_btn_index[i]);
+        lv_obj_align(g_btn[i].btn, LV_ALIGN_TOP_LEFT,
+                     margin + col * (cell + gap), top + row * (cell + gap));
+    }
 
-    g_ui.pending_label = plain_label(scr, "no confirmation yet - command refused",
+    g_ui.pending_label = plain_label(scr, "Q2: no confirmation yet - command refused",
                                      &lv_font_montserrat_14, 0xFFCA28);
-    lv_obj_align(g_ui.pending_label, LV_ALIGN_TOP_MID, 0, 344);
+    lv_obj_align(g_ui.pending_label, LV_ALIGN_TOP_MID, 0, 550);
 
     lv_obj_t *exit_btn = lv_button_create(scr);
-    lv_obj_set_size(exit_btn, 200, 80);
-    lv_obj_align(exit_btn, LV_ALIGN_TOP_MID, 0, 400);
+    lv_obj_set_size(exit_btn, 200, 64);
+    lv_obj_align(exit_btn, LV_ALIGN_TOP_MID, 0, 576);
     lv_obj_set_style_bg_color(exit_btn, lv_color_hex(0xA03A3A), 0);
     lv_obj_add_event_cb(exit_btn, exit_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *exit_lbl = plain_label(exit_btn, "EXIT", &lv_font_montserrat_20, 0xFFFFFF);
     lv_obj_center(exit_lbl);
 
     g_ui.footer_label = plain_label(scr, "session -", &lv_font_montserrat_14, 0x6B7C93);
-    lv_obj_align(g_ui.footer_label, LV_ALIGN_TOP_MID, 0, 540);
+    lv_obj_align(g_ui.footer_label, LV_ALIGN_TOP_MID, 0, 648);
 
     lv_obj_t *hint = plain_label(scr,
+        "Q1, Q3-Q16: no contract - UNKNOWN and disabled by design",
+        &lv_font_montserrat_14, 0x546E7A);
+    lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 674);
+
+    lv_obj_t *hint2 = plain_label(scr,
         "state comes only from the relay's own messages",
         &lv_font_montserrat_14, 0x546E7A);
-    lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 600);
+    lv_obj_align(hint2, LV_ALIGN_TOP_MID, 0, 700);
 
     lv_timer_create(ui_timer_cb, 100, NULL);
 }
@@ -369,8 +404,8 @@ int main(int argc, char **argv)
     evdev_port_set_statusbar(&ev, statusbar);
     evdev_port_attach_indev(&ev, fb.disp);
 
-    hmi_model_init(&g_model, session);
-    hmi_model_set_now(&g_model, mono_s());
+    hmi_outputs_init(&g_out, session);
+    hmi_outputs_tick(&g_out, mono_s());
 
     struct hmi_net_cfg cfg;
     memset(&cfg, 0, sizeof cfg);
@@ -405,8 +440,12 @@ int main(int argc, char **argv)
         usleep(idle * 1000u);
     }
 
-    printf("hmi: stopping, link=%s state=%s tx=%lu timeouts=%lu\n", hmi_link_text(&g_model),
-           hmi_relay_text(&g_model), g_model.commands_tx, g_model.pending_timeouts);
+    {
+        const struct hmi_model *q2 = hmi_outputs_model_c(&g_out, HMI_OUTPUT_Q2);
+        printf("hmi: stopping, link=%s Q2=%s tx=%lu timeouts=%lu refused_routing=%lu\n",
+               hmi_link_text(q2), hmi_relay_text(q2), q2->commands_tx,
+               q2->pending_timeouts, g_out.rejected_routing);
+    }
 
     /* Order: stop the worker first (it closes the socket and sends nothing),
      * then the input device, then the display. No command is published as

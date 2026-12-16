@@ -25,12 +25,13 @@ struct relay_button {
     char shown_note[16];
 };
 
-/* Creates the button at (w, h) inside parent. on_click is called on LV_EVENT_CLICKED
+/* Creates the button at (w, h) inside parent. compact selects the smaller font
+ * set used by the 4x4 output grid (TASK-016); the single-button screen passes 0. on_click is called on LV_EVENT_CLICKED
  * with user as the event user data; the callback is expected to re-check the gate
  * through relay_view_compute() because the model may have moved between the tap
  * and the handler. */
 void relay_button_init(struct relay_button *b, lv_obj_t *parent, const char *name,
-                       int w, int h, lv_event_cb_t on_click, void *user);
+                       int w, int h, int compact, lv_event_cb_t on_click, void *user);
 
 /* Paints a computed view. Idempotent; safe to call on every UI tick. */
 void relay_button_apply(struct relay_button *b, const struct relay_view_out *v);

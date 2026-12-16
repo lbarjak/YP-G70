@@ -28,7 +28,8 @@ tests/
     ├── test_hmi_model.c      relay HMI state machine and payload parsing
     ├── test_fbdev_page.c     framebuffer page arithmetic, clipping, row copy
     ├── test_viewport.c       status-bar viewport: mapping, clipping, boundary release
-    └── test_relay_view.c     relay button: state->view mapping and command gating
+    ├── test_relay_view.c     relay button: state->view mapping and command gating
+    └── test_outputs.c        sixteen outputs: isolation, wired-only routing
 ```
 
 ## Why the freestanding sources are symlinks
@@ -64,6 +65,14 @@ $ make -C tests/freestanding/hello && make -C tests/freestanding/draw \
   dependency. See `docs/mqtt.md`.
 - The host test needs the repository root as the working directory: it opens
   `tests/traces/...` by relative path (`make test` does this correctly).
+
+## Multi-output tests
+
+`test_outputs.c` covers the sixteen per-output models: exactly one wired output,
+every unwired output refusing link/state/availability/command and counting the
+attempt, no cross-talk when Q2 changes, a misrouted state changing neither the
+target nor Q2, per-output pending/timeout/link-drop/stale decay, out-of-range
+indices refused without being counted as misrouting, and NULL-context safety.
 
 ## Relay button tests
 

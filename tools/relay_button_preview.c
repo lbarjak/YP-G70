@@ -1,23 +1,26 @@
-/* Host-only preview of the relay button, so the component can be looked at
- * without running the HMI on the device (TASK-015 gate) and without guessing how
- * it will look.
+/* Host-only preview of the multi-output relay grid (TASK-016).
  *
- * Renders the same screen the HMI builds - title, link line, one relay button,
- * hint line, EXIT, footer - into 480x762 frames, one per state, and writes raw
- * BGRA files that tools/raw_to_png.py turns into PNGs.
+ * Renders the same screen the HMI builds - title, link line, the 4x4 grid of
+ * Q1..Q16, the Q2 hint line, EXIT and the footer - into a 480x762 frame, with Q2
+ * in the state named on the command line. The other fifteen outputs are
+ * deliberately UNKNOWN and dimmed, exactly as on the device.
+ *
+ * Why this exists: the device run of the HMI is the owner's to tap, and the layout
+ * can still be checked here, from the real widget code and the real fonts, without
+ * touching the PLC.
  *
  * This is a development tool, not part of the shipped binary. It duplicates the
- * layout on purpose: the point is to see the real widget code and the real
- * fonts, and editing the layout here is how a change is previewed.
+ * layout on purpose: editing the layout here is how a change is previewed.
  *
  * Build (host): make preview
- * Run:          ./build/relay_button_preview <outdir>
+ * Run:          ./build/relay_button_preview <outdir> <off|on|wait|unknown|timeout>
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "lvgl.h"
+#include "hmi_outputs.h"
 #include "relay_button.h"
 #include "relay_view.h"
 
@@ -25,11 +28,6 @@
 #define H 762
 
 static uint32_t frame[W * H];
-static struct relay_button btn;
-static lv_obj_t *link_label;
-static lv_obj_t *hint_label;
-static lv_obj_t *footer_label;
-
 static unsigned flush_calls;
 
 /* Full-render mode: LVGL draws straight into frame[], so acknowledging the flush
@@ -51,53 +49,53 @@ static lv_obj_t *plain(lv_obj_t *parent, const char *text, const lv_font_t *font
     return l;
 }
 
+static struct hmi_outputs g_out;
+static struct relay_button g_btn[HMI_OUTPUT_COUNT];
+static lv_obj_t *link_label;
+static lv_obj_t *hint_label;
+
 static void build(void)
 {
     lv_obj_t *scr = lv_screen_active();
     lv_obj_set_style_bg_color(scr, lv_color_hex(0x101820), 0);
 
-    lv_obj_t *title = plain(scr, "Q2 Relay - Simulated", &lv_font_montserrat_20, 0xE8EEF6);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 14);
+    lv_obj_t *title = plain(scr, "Relay outputs - Q2 wired", &lv_font_montserrat_20, 0xE8EEF6);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
 
     link_label = plain(scr, "ONLINE   192.168.1.118:1883", &lv_font_montserrat_14, 0x66BB6A);
-    lv_obj_align(link_label, LV_ALIGN_TOP_MID, 0, 46);
+    lv_obj_align(link_label, LV_ALIGN_TOP_MID, 0, 40);
 
-    relay_button_init(&btn, scr, "Q2", 400, 240, NULL, NULL);
-    lv_obj_align(btn.btn, LV_ALIGN_TOP_MID, 0, 88);
+    /* Same geometry as apps/hmi/main.c: 4*112 + 3*6 = 466 wide, 64..530 tall. */
+    const int cell = 116, gap = 4, margin = 2, top = 62;
+    for (int i = 0; i < HMI_OUTPUT_COUNT; i++) {
+        const int col = i % 4, row = i / 4;
+        relay_button_init(&g_btn[i], scr, hmi_outputs_name(&g_out, i),
+                          cell, cell, 1, NULL, NULL);
+        lv_obj_align(g_btn[i].btn, LV_ALIGN_TOP_LEFT,
+                     margin + col * (cell + gap), top + row * (cell + gap));
+    }
 
-    hint_label = plain(scr, "tap to switch on", &lv_font_montserrat_14, 0xFFCA28);
-    lv_obj_align(hint_label, LV_ALIGN_TOP_MID, 0, 344);
+    hint_label = plain(scr, "Q2: tap to switch on", &lv_font_montserrat_14, 0xFFCA28);
+    lv_obj_align(hint_label, LV_ALIGN_TOP_MID, 0, 550);
 
     lv_obj_t *exit_btn = lv_button_create(scr);
-    lv_obj_set_size(exit_btn, 200, 80);
-    lv_obj_align(exit_btn, LV_ALIGN_TOP_MID, 0, 400);
+    lv_obj_set_size(exit_btn, 200, 64);
+    lv_obj_align(exit_btn, LV_ALIGN_TOP_MID, 0, 576);
     lv_obj_set_style_bg_color(exit_btn, lv_color_hex(0xA03A3A), 0);
     lv_obj_t *el = plain(exit_btn, "EXIT", &lv_font_montserrat_20, 0xFFFFFF);
     lv_obj_center(el);
 
-    footer_label = plain(scr, "session vp15  rx 3 dup 0 tx 0 timeouts 0",
-                         &lv_font_montserrat_14, 0x6B7C93);
-    lv_obj_align(footer_label, LV_ALIGN_TOP_MID, 0, 540);
+    lv_obj_t *footer = plain(scr, "vp16  rx 2 tx 1 to 0  refused 0",
+                             &lv_font_montserrat_14, 0x6B7C93);
+    lv_obj_align(footer, LV_ALIGN_TOP_MID, 0, 648);
 
-    lv_obj_t *hint = plain(scr, "state comes only from the relay's own messages",
-                           &lv_font_montserrat_14, 0x546E7A);
-    lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 600);
-}
+    lv_obj_t *h1 = plain(scr, "Q1, Q3-Q16: no contract - UNKNOWN and disabled by design",
+                         &lv_font_montserrat_14, 0x546E7A);
+    lv_obj_align(h1, LV_ALIGN_TOP_MID, 0, 674);
 
-static void render(const char *path)
-{
-    lv_refr_now(NULL);
-    FILE *f = fopen(path, "wb");
-    if (!f) { perror(path); exit(1); }
-    fwrite(frame, sizeof(uint32_t), (size_t)W * H, f);
-    fclose(f);
-    printf("preview: %s\n", path);
-}
-
-static void show(const char *hint, const struct relay_view_out *v)
-{
-    relay_button_apply(&btn, v);
-    lv_label_set_text(hint_label, hint);
+    lv_obj_t *h2 = plain(scr, "state comes only from the relay's own messages",
+                         &lv_font_montserrat_14, 0x546E7A);
+    lv_obj_align(h2, LV_ALIGN_TOP_MID, 0, 700);
 }
 
 int main(int argc, char **argv)
@@ -109,44 +107,70 @@ int main(int argc, char **argv)
     lv_display_t *d = lv_display_create(W, H);
     lv_display_set_buffers(d, frame, NULL, sizeof(frame), LV_DISPLAY_RENDER_MODE_FULL);
     lv_display_set_flush_cb(d, flush_cb);
+
+    hmi_outputs_init(&g_out, "vp16");
     build();
 
-    struct relay_view_in in;
-    struct relay_view_out v;
-    const char *hint;
-    char path[512];
+    /* The fifteen unwired outputs get their natural view: no link, no fresh state,
+     * therefore UNKNOWN and refusing - the same computation the HMI runs. */
+    for (int i = 0; i < HMI_OUTPUT_COUNT; i++) {
+        if (i == HMI_OUTPUT_Q2) continue;
+        struct relay_view_in in;
+        memset(&in, 0, sizeof in);
+        in.confirmed = (enum relay_confirmed)g_out.model[i].relay;
+        in.link_up = g_out.model[i].link == HMI_LINK_UP;
+        in.fresh_state = g_out.model[i].fresh_state;
+        struct relay_view_out v = relay_view_compute(&in);
+        relay_button_apply(&g_btn[i], &v);
+    }
 
+    struct relay_view_in in;
     memset(&in, 0, sizeof in);
     in.link_up = 1;
     in.fresh_state = 1;
     in.confirmed = RELAY_CONFIRMED_OFF;
-    hint = "tap to switch on";
 
     if (!strcmp(state, "on")) {
         in.confirmed = RELAY_CONFIRMED_ON;
-        hint = "tap to switch off";
     } else if (!strcmp(state, "wait")) {
         in.confirmed = RELAY_CONFIRMED_ON;
         in.pending = 1;
-        hint = "waiting for confirmation (3s timeout)";
     } else if (!strcmp(state, "unknown")) {
-        in.confirmed = RELAY_CONFIRMED_ON;
         in.link_up = 0;
-        hint = "offline - command refused";
         lv_obj_set_style_text_color(link_label, lv_color_hex(0xEF5350), 0);
         lv_label_set_text(link_label, "OFFLINE   192.168.1.118:1883");
     } else if (!strcmp(state, "timeout")) {
-        in.confirmed = RELAY_CONFIRMED_OFF;
         in.timed_out = 1;
-        hint = "no confirmation - state unchanged";
     }
 
-    v = relay_view_compute(&in);
-    show(hint, &v);
+    struct relay_view_out v = relay_view_compute(&in);
+    relay_button_apply(&g_btn[HMI_OUTPUT_Q2], &v);
 
-    snprintf(path, sizeof path, "%s/preview_%s.raw", dir, state);
-    render(path);
-    printf("preview: %s  view=%s note=%s allowed=%d flushes=%u\n",
+    /* The hint line mirrors what the HMI would say for Q2. */
+    char hint[96];
+    if (v.view == RELAY_VIEW_WAIT) {
+        snprintf(hint, sizeof hint, "Q2: waiting for confirmation (3s timeout)");
+    } else if (v.command_allowed && v.note[0]) {
+        snprintf(hint, sizeof hint, "Q2: no confirmation - state unchanged");
+    } else if (v.command_allowed) {
+        snprintf(hint, sizeof hint, "Q2: tap to switch %s",
+                 v.view == RELAY_VIEW_ON ? "off" : "on");
+    } else {
+        snprintf(hint, sizeof hint, "Q2: %s - command refused",
+                 v.reason[0] ? v.reason : "not permitted");
+    }
+    lv_label_set_text(hint_label, hint);
+
+    lv_refr_now(NULL);
+
+    char path[512];
+    snprintf(path, sizeof path, "%s/grid_%s.raw", dir, state);
+    FILE *f = fopen(path, "wb");
+    if (!f) { perror(path); return 1; }
+    fwrite(frame, sizeof(uint32_t), (size_t)W * H, f);
+    fclose(f);
+
+    printf("preview: %s  Q2=%s note=%s allowed=%d flushes=%u\n",
            path, v.text, v.note, v.command_allowed, flush_calls);
     return 0;
 }

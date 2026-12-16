@@ -135,6 +135,31 @@ still needs a human; see the report for the exact commands.
   `UNKNOWN`; the heartbeat is 2 s in the reference run.
 - No command history, no logging to disk, no persistence.
 
+## Sixteen outputs (TASK-016)
+
+The screen is a 4x4 grid of `Q1`..`Q16`, each cell a `relay_button` in its compact
+font set, inside the 480x762 viewport (cells 116x116, gap 4, from y=62).
+
+**One contract, fifteen placeholders that are not placeholders.** Only Q2 is wired
+to the existing `set` / `state` / `availability` topics. Q1 and Q3-Q16 have *no
+topic at all* and are structurally unable to change: `apps/hmi/hmi_outputs.c` gives
+each output its own `hmi_model`, and every routed update passes through one gate:
+
+```c
+if (!valid(o, idx) || !o->wired[idx]) { o->rejected_routing++; return 0; }
+```
+
+So an unwired output cannot receive a state, cannot go online, and cannot accept a
+command - no matter what the UI shows - and an attempt is counted rather than
+ignored (`refused` in the footer; it stays 0 unless something is misrouted).
+
+**The session name is the routing key.** The demo flow is bound to the session
+`demo`; the HMI run with `--session demo` shows Q2's real state, any other session
+receives nothing and every cell stays `UNKNOWN` and refuses taps. That is the safe
+default, not a failure.
+
+Owner commands and expected behaviour: `reports/TASK-016_multi_relay_hmi.md` §9.
+
 ## The relay button (TASK-015)
 
 One button per output: the name (`Q2`) and the confirmed state, in **words as
