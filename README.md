@@ -225,7 +225,7 @@ make hmi            # the relay HMI (static ARM)
 make launcher       # hmi_launch: start/status/stop without a live ADB shell (TASK-022)
 make sim            # host-side relay simulator (no hardware needed)
 make stab           # display harness used for the measurements
-make test           # 427 host checks, no device required
+make test           # 487 host checks, no device required
 ```
 
 Dependencies are pinned by commit in `scripts/fetch_lvgl.sh` and
@@ -314,6 +314,23 @@ Owner-validated on 2026-12-16: after a **physical USB unplug** the HMI kept
 running and kept controlling the PLC's Q2 relay, and the final confirmed state on
 the panel was correct. Design, state files, exit codes and the remaining owner
 checks: `docs/standalone-hmi.md`.
+
+### Starting and stopping it over Wi-Fi (TASK-024)
+
+`hmi_ctld` is a small daemon that listens on MQTT and runs nothing but
+`hmi_launch start|stop|status`:
+
+```bash
+make ctld && make start-ctld     # daemon: detached, one per device
+mosquitto_pub -h 192.168.1.118 -t 'ypg70/hmi/set' -m 'start'
+mosquitto_sub -h 192.168.1.118 -t 'ypg70/hmi/state' -v    # state=running pid=…
+```
+
+Commands are the three exact payloads `start`/`stop`/`status`; everything else is
+refused, retained commands are refused and cleared, the state is confirmed by the
+launcher (never optimistic), and the daemon opens no listening port. **The broker
+has no authentication: anyone who can reach it can start or stop the HMI** — see
+`docs/mqtt-control-daemon.md` before using it beyond the bench.
 
 ### The simulator
 

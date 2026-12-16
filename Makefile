@@ -60,6 +60,25 @@ STAB_OBJS  := $(patsubst %.c,$(OBJDIR)/%.o,$(STAB_SRCS))
 PAGE_OBJ   := $(OBJDIR)/src/fbdev_page.o
 REMOTE_STAB := $(REMOTE_DIR)/display_stab
 
+# ---- MQTT control daemon (TASK-024) --------------------------------------
+CTLD_SRCS  := apps/hmi_ctld/main.c apps/hmi_ctld/ctld_logic.c \
+              apps/hmi_ctld/mqtt_pal_posix_nb.c apps/hmi/hmi_config.c
+CTLD_APP   := $(BUILD)/hmi_ctld
+CTLD_OBJS  := $(patsubst %.c,$(OBJDIR)/%.o,$(CTLD_SRCS))
+MQTT_CLI   := $(BUILD)/mqtt_cli
+REMOTE_CTLD      := $(REMOTE_DIR)/hmi_ctld
+REMOTE_CTLD_LOG  := $(REMOTE_DIR)/hmi_ctld.log
+CTLD_RECORD      := $(REMOTE_DIR)/hmi_ctld.run
+CTLD_READY       := $(REMOTE_DIR)/hmi_ctld.ready
+CTLD_LOCK        := $(REMOTE_DIR)/hmi_ctld.launch.lock
+CTLD_PID         := $(REMOTE_DIR)/hmi_ctld.pid
+CTLD_ARGS ?=
+# Deferred assignment on purpose: REMOTE_LAUNCH/REMOTE_HMI_CONF are defined further
+# down, and " := " here expanded them to nothing (found by `make -n`).
+CTLD_START_CMD   = $(REMOTE_LAUNCH) start --bin $(REMOTE_CTLD) --config $(REMOTE_HMI_CONF) --log $(REMOTE_CTLD_LOG) --record $(CTLD_RECORD) --ready $(CTLD_READY) --lock $(CTLD_LOCK) --pidfile $(CTLD_PID) -- $(CTLD_ARGS)
+CTLD_STATUS_CMD  = $(REMOTE_LAUNCH) status --record $(CTLD_RECORD) --ready $(CTLD_READY) --lock $(CTLD_LOCK)
+CTLD_STOP_CMD    = $(REMOTE_LAUNCH) stop --record $(CTLD_RECORD) --ready $(CTLD_READY) --lock $(CTLD_LOCK)
+
 # ---- standalone launcher (TASK-022) --------------------------------------
 LAUNCH_SRCS := apps/hmi_launch/main.c apps/hmi_launch/launch_state.c
 LAUNCH_APP  := $(BUILD)/hmi_launch
@@ -71,7 +90,8 @@ HMI_ARGS ?=
 
 .PHONY: all build test fetch-lvgl tools deploy run run-timed stop verify stats png clean distclean help \
         hmi sim deploy-hmi run-hmi stop-hmi stab deploy-stab run-stab stop-stab \
-        launcher deploy-launcher start-hmi status-hmi log-hmi deploy-hmi-conf
+        launcher deploy-launcher start-hmi status-hmi log-hmi deploy-hmi-conf \
+        ctld mqtt-cli deploy-ctld start-ctld status-ctld stop-ctld log-ctld fix-perms
 
 all: build
 
@@ -93,6 +113,13 @@ help:
 	@echo "make status-hmi   - is the detached HMI running? which pid, how long?"
 	@echo "make log-hmi      - last LOG_LINES (default 30) lines of the detached log"
 	@echo "make deploy-hmi-conf - push the example config only if none exists on the device"
+	@echo "make ctld           - build the MQTT control daemon (static ARM, TASK-024)"
+	@echo "make mqtt-cli       - build the host MQTT pub/sub tool used for bench tests"
+	@echo "make start-ctld     - start the daemon detached; CTLD_ARGS=\"--prefix ypg70\""
+	@echo "make status-ctld    - daemon RUNNING/STOPPED/STALE via the launcher record"
+	@echo "make stop-ctld      - identity-checked SIGTERM to the daemon"
+	@echo "make log-ctld       - last LOG_LINES (default 30) lines of the daemon log"
+	@echo "make fix-perms      - chmod 600 the config/log/state files and print the modes"
 	@echo "make stab         - build the display stabilization harness (static ARM)"
 	@echo "make deploy-stab  - push the harness to $(REMOTE_DIR)"
 	@echo "make run-stab     - run the harness (SHADOW=0 for direct mode, HZ=5 for 5 Hz)"
@@ -278,6 +305,72 @@ status-hmi: deploy-launcher
 log-hmi:
 	@$(ADB) shell cat $(REMOTE_HMI_LOG) 2>/dev/null | tail -n $${LOG_LINES:-30}
 
+# ---- MQTT control daemon (TASK-024) ---------------------------------------
+# The daemon is started through the same launcher as the HMI, so it inherits the
+# detachment, the duplicate lock, the record and the ready file. Its own args are
+# appended after "--"; its MQTT topics come from --prefix (default "ypg70").
+ctld:
+	@./scripts/fetch_mqtt_c.sh
+	@$(MAKE) --no-print-directory $(CTLD_APP)
+
+$(OBJDIR)/apps/hmi_ctld/%.o: apps/hmi_ctld/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(ARCH) $(OPT) $(WARN) $(LINKFLAGS) $(INCLUDES) -Iapps/hmi \
+	    -Ithird_party/mqtt-c/include -c $< -o $@
+
+$(CTLD_APP): $(CTLD_OBJS) $(MQTT_OBJ)
+	@printf "link: %s\n" "$@"
+	@$(CC) $(ARCH) $(OPT) $(LINKFLAGS) -o $@ $(CTLD_OBJS) $(MQTT_OBJ)
+	$(STRIP) --strip-unneeded $@ 2>/dev/null || true
+	@echo "ctld: $$(stat -c%s $@) bytes"
+
+mqtt-cli: $(MQTT_CLI)
+
+$(MQTT_CLI): tools/mqtt_cli.c tests/probes/mqtt_probe/mqtt_pal_posix_nb.c
+	@./scripts/fetch_mqtt_c.sh
+	@mkdir -p $(BUILD)
+	@printf "build (host): %s\n" "$@"
+	@$(HOSTCC) -std=gnu99 -O1 -Wall -Ithird_party/mqtt-c/include -o $@ \
+	    tools/mqtt_cli.c tests/probes/mqtt_probe/mqtt_pal_posix_nb.c \
+	    third_party/mqtt-c/src/mqtt.c
+
+deploy-ctld: ctld deploy-launcher
+	-@$(ADB) shell rm $(REMOTE_CTLD) 2>/dev/null || true
+	$(ADB) push $(CTLD_APP) $(REMOTE_CTLD)
+	$(ADB) shell chmod 755 $(REMOTE_CTLD)
+	@$(ADB) shell ls -l $(REMOTE_CTLD)
+
+start-ctld: deploy-ctld deploy-hmi-conf
+	@out=$$($(ADB) shell '$(CTLD_START_CMD); echo "hmi_launch_rc=$$?"' 2>&1); \
+	echo "$$out" | grep -v '^hmi_launch_rc='; \
+	rc=$$(echo "$$out" | sed -n 's/^hmi_launch_rc=//p' | tr -d '\r'); \
+	if [ "$$rc" != "0" ]; then echo "start-ctld: launcher exit $$rc"; exit 1; fi
+
+status-ctld: deploy-launcher
+	@out=$$($(ADB) shell '$(CTLD_STATUS_CMD); echo "hmi_launch_rc=$$?"' 2>&1); \
+	echo "$$out" | grep -v '^hmi_launch_rc='; \
+	rc=$$(echo "$$out" | sed -n 's/^hmi_launch_rc=//p' | tr -d '\r'); \
+	if [ "$$rc" != "0" ]; then echo "status-ctld: launcher exit $$rc (1=stopped, 3=stale)"; fi
+
+stop-ctld: deploy-launcher
+	@out=$$($(ADB) shell '$(CTLD_STOP_CMD); echo "hmi_launch_rc=$$?"' 2>&1); \
+	echo "$$out" | grep -v '^hmi_launch_rc='; \
+	rc=$$(echo "$$out" | sed -n 's/^hmi_launch_rc=//p' | tr -d '\r'); \
+	if [ "$$rc" != "0" ]; then echo "stop-ctld: launcher exit $$rc"; exit 1; fi
+
+log-ctld:
+	@$(ADB) shell cat $(REMOTE_CTLD_LOG) 2>/dev/null | tail -n $${LOG_LINES:-30}
+
+# TASK-024: files this project deploys are the shell's, not the world's. The
+# launcher/daemon set umask 077 for everything they create; this fixes what an
+# earlier deployment left behind and proves the result.
+fix-perms:
+	@$(ADB) shell chmod 600 $(REMOTE_HMI_CONF)
+	@$(ADB) shell chmod 600 $(REMOTE_DIR)/mqtt_hmi.log $(REMOTE_DIR)/mqtt_hmi.log.1 2>/dev/null; true
+	@$(ADB) shell chmod 600 $(REMOTE_DIR)/mqtt_hmi.pid $(REMOTE_DIR)/mqtt_hmi.ready $(REMOTE_DIR)/mqtt_hmi.run $(REMOTE_DIR)/mqtt_hmi.lock 2>/dev/null; true
+	@$(ADB) shell chmod 600 $(REMOTE_CTLD_LOG) $(CTLD_PID) $(CTLD_READY) $(CTLD_RECORD) $(CTLD_LOCK) 2>/dev/null; true
+	@$(ADB) shell ls -l $(REMOTE_HMI_CONF) $(REMOTE_DIR)/mqtt_hmi.log $(REMOTE_CTLD_LOG) 2>/dev/null; true
+
 $(OBJDIR)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(ARCH) $(OPT) $(WARN) $(LINKFLAGS) $(INCLUDES) -c $< -o $@
@@ -293,6 +386,7 @@ CFG_TEST   := $(BUILD)/test_config
 LC_TEST    := $(BUILD)/test_lifecycle
 NETQ_TEST  := $(BUILD)/test_netqueue
 LST_TEST   := $(BUILD)/test_launch_state
+CTLD_TEST  := $(BUILD)/test_ctld
 PREVIEW   := $(BUILD)/relay_button_preview
 HOSTLVGL_OBJS := $(patsubst third_party/lvgl/src/%.c,$(BUILD)/hostlvgl/%.o,$(LVGL_SRCS))
 
@@ -301,7 +395,7 @@ $(TEST_BIN): tests/host/test_evdev_decode.c src/evdev_decode.c src/evdev_decode.
 	@printf "host test build: %s\n" "$@"
 	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Isrc -o $@ tests/host/test_evdev_decode.c src/evdev_decode.c
 
-test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST) $(OUT_TEST) $(CFG_TEST) $(LC_TEST) $(NETQ_TEST) $(LST_TEST)
+test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST) $(OUT_TEST) $(CFG_TEST) $(LC_TEST) $(NETQ_TEST) $(LST_TEST) $(CTLD_TEST)
 	@$(TEST_BIN)
 	@echo
 	@$(HMI_TEST)
@@ -321,6 +415,8 @@ test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST) $(OUT_TEST) 
 	@$(NETQ_TEST)
 	@echo
 	@$(LST_TEST)
+	@echo
+	@$(CTLD_TEST)
 
 # Host-only visual preview of the relay button (no device, no HMI run).
 # Builds LVGL for the host once into build/hostlvgl, then renders one 480x762
@@ -357,6 +453,14 @@ $(NETQ_TEST): tests/host/test_netqueue.c apps/hmi/hmi_net.c apps/hmi/hmi_net.h \
 	@$(HOSTCC) -std=gnu99 -O1 -Wall -Wextra -Iapps/hmi -Ithird_party/mqtt-c/include \
 	    -o $@ tests/host/test_netqueue.c apps/hmi/hmi_net.c apps/hmi/hmi_config.c \
 	    third_party/mqtt-c/src/mqtt.c tests/probes/mqtt_probe/mqtt_pal_posix_nb.c -lpthread
+
+# Control daemon: command allow-list, retained-command refusal, topic layout,
+# state formatting (TASK-024).
+$(CTLD_TEST): tests/host/test_ctld.c apps/hmi_ctld/ctld_logic.c apps/hmi_ctld/ctld_logic.h
+	@mkdir -p $(BUILD)
+	@printf "host test build: %s\n" "$@"
+	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Iapps/hmi_ctld -o $@ \
+	    tests/host/test_ctld.c apps/hmi_ctld/ctld_logic.c
 
 # Launcher ownership/liveness: the pid-identity decision before any signal
 # (TASK-022).

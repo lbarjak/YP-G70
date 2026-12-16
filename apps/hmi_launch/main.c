@@ -516,6 +516,13 @@ static int cmd_stop(const struct paths *p)
 
 int main(int argc, char **argv)
 {
+    /* TASK-024: everything this project writes on the device belongs to the shell
+     * uid, not to the world. The old mode came from the default umask, which left
+     * hmi.conf world-writable and the logs world-readable; 077 makes new files
+     * 0600 and directories 0700 for the HMI, the daemon and the launcher's own
+     * record/lock/ready files (deployed files are chmod'ed by `make fix-perms`). */
+    umask(0077);
+
     struct paths p;
     memset(&p, 0, sizeof p);
     p.bin = DEF_BIN;

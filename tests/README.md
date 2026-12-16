@@ -35,7 +35,8 @@ tests/
     ├── test_outputs.c        sixteen outputs: isolation, wired-only routing
     ├── test_config.c         runtime config: parsing, rejections, exact routing
     ├── test_lifecycle.c      sleep/lock state machine: invariants, races
-    └── test_launch_state.c   launcher ownership: pid identity before any signal (TASK-022)
+    ├── test_launch_state.c   launcher ownership: pid identity before any signal (TASK-022)
+    └── test_ctld.c           MQTT daemon: command allow-list, retained refusal, state text (TASK-024)
 ```
 
 ## Why the freestanding sources are symlinks
