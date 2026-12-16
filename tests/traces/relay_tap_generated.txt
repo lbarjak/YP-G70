@@ -1,0 +1,26 @@
+# SYNTHESIZED trace for the TASK-015 relay button (not a device capture).
+#
+# One tap on the big Q2 button, 6 s after start. The 6 s wait lets the HMI
+# connect and receive a fresh state, i.e. time for the gate to open.
+#
+# Geometry (apps/hmi/main.c): the button is 400x240 at y=88 in the 480x762
+# viewport, so its centre is surface (240, 208) = panel (240, 246) = (0x0f0, 0x0f6).
+#
+# Protocol: Cypress Type A as measured in tests/traces/cypress_type_a_single_tap.txt
+# (no BTN_TOUCH: contact is ABS_MT_TOUCH_MAJOR 0x0a down / 0x00 up).
+@sleep 6000
+
+# Frame 1 - touch down on the button
+0003 0035 000000f0
+0003 0036 000000f6
+0003 0032 000001cb
+0003 0030 0000000a
+0000 0002 00000000
+0000 0000 00000000
+# Frame 2 - touch up
+0003 0035 000000f0
+0003 0036 000000f6
+0003 0032 000001cb
+0003 0030 00000000
+0000 0002 00000000
+0000 0000 00000000

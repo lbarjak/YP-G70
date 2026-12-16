@@ -40,7 +40,8 @@ ALL_SRCS  := $(SRCS) $(LVGL_SRCS)
 OBJS      := $(patsubst %.c,$(OBJDIR)/%.o,$(ALL_SRCS))
 
 # ---- relay HMI (TASK-006) -------------------------------------------------
-HMI_SRCS   := apps/hmi/main.c apps/hmi/hmi_model.c apps/hmi/hmi_net.c apps/hmi/hmi_pal.c
+HMI_SRCS   := apps/hmi/main.c apps/hmi/hmi_model.c apps/hmi/hmi_net.c apps/hmi/hmi_pal.c \
+              apps/hmi/relay_view.c apps/hmi/relay_button.c
 HMI_APP    := $(BUILD)/mqtt_hmi
 HMI_OBJS   := $(patsubst %.c,$(OBJDIR)/%.o,$(HMI_SRCS))
 SHARED_OBJS := $(OBJDIR)/src/fbdev_port.o $(OBJDIR)/src/evdev_port.o \
@@ -198,13 +199,16 @@ TEST_BIN := $(BUILD)/test_evdev_decode
 HMI_TEST := $(BUILD)/test_hmi_model
 PAGE_TEST := $(BUILD)/test_fbdev_page
 VP_TEST   := $(BUILD)/test_viewport
+RELAY_TEST := $(BUILD)/test_relay_view
+PREVIEW   := $(BUILD)/relay_button_preview
+HOSTLVGL_OBJS := $(patsubst third_party/lvgl/src/%.c,$(BUILD)/hostlvgl/%.o,$(LVGL_SRCS))
 
 $(TEST_BIN): tests/host/test_evdev_decode.c src/evdev_decode.c src/evdev_decode.h
 	@mkdir -p $(BUILD)
 	@printf "host test build: %s\n" "$@"
 	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Isrc -o $@ tests/host/test_evdev_decode.c src/evdev_decode.c
 
-test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST)
+test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST)
 	@$(TEST_BIN)
 	@echo
 	@$(HMI_TEST)
@@ -212,6 +216,35 @@ test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST)
 	@$(PAGE_TEST)
 	@echo
 	@$(VP_TEST)
+	@echo
+	@$(RELAY_TEST)
+
+# Host-only visual preview of the relay button (no device, no HMI run).
+# Builds LVGL for the host once into build/hostlvgl, then renders one 480x762
+# frame per state. Frames are BGRA; tools/raw_to_png.py turns them into PNGs.
+.PHONY: preview
+preview: $(PREVIEW)
+	@mkdir -p $(BUILD)
+	@for st in off on wait unknown timeout; do $(PREVIEW) $(BUILD) $$st; done
+	@printf "preview: frames in $(BUILD)/preview_*.raw (convert with tools/raw_to_png.py --height 762)\n"
+
+$(PREVIEW): tools/relay_button_preview.c apps/hmi/relay_view.c apps/hmi/relay_view.h \
+             apps/hmi/relay_button.c apps/hmi/relay_button.h $(HOSTLVGL_OBJS)
+	@printf "host preview build: %s\n" "$@"
+	@$(HOSTCC) -std=gnu99 -O1 -w -Ithird_party/lvgl -Iconfig -Ithird_party/lvgl/src -Iapps/hmi \
+	    -DLV_CONF_INCLUDE_SIMPLE -o $@ tools/relay_button_preview.c apps/hmi/relay_view.c \
+	    apps/hmi/relay_button.c $(HOSTLVGL_OBJS) -lm
+
+$(BUILD)/hostlvgl/%.o: third_party/lvgl/src/%.c
+	@mkdir -p $(dir $@)
+	@$(HOSTCC) -std=gnu99 -O1 -w -Ithird_party/lvgl -Iconfig -Ithird_party/lvgl/src \
+	    -DLV_CONF_INCLUDE_SIMPLE -c $< -o $@
+
+# Relay button view model: state->view mapping and command gating (TASK-015).
+$(RELAY_TEST): tests/host/test_relay_view.c apps/hmi/relay_view.c apps/hmi/relay_view.h
+	@mkdir -p $(BUILD)
+	@printf "host test build: %s\n" "$@"
+	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Iapps/hmi -o $@ tests/host/test_relay_view.c apps/hmi/relay_view.c
 
 # Viewport: clipping, coordinate mapping and boundary release (TASK-014).
 $(VP_TEST): tests/host/test_viewport.c src/viewport.c src/viewport.h

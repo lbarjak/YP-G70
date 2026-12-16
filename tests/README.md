@@ -27,7 +27,8 @@ tests/
     ├── test_evdev_decode.c   decoder: trace replay, queue, BTN_TOUCH paths
     ├── test_hmi_model.c      relay HMI state machine and payload parsing
     ├── test_fbdev_page.c     framebuffer page arithmetic, clipping, row copy
-    └── test_viewport.c       status-bar viewport: mapping, clipping, boundary release
+    ├── test_viewport.c       status-bar viewport: mapping, clipping, boundary release
+    └── test_relay_view.c     relay button: state->view mapping and command gating
 ```
 
 ## Why the freestanding sources are symlinks
@@ -63,6 +64,15 @@ $ make -C tests/freestanding/hello && make -C tests/freestanding/draw \
   dependency. See `docs/mqtt.md`.
 - The host test needs the repository root as the working directory: it opens
   `tests/traces/...` by relative path (`make test` does this correctly).
+
+## Relay button tests
+
+`test_relay_view.c` covers the four views (ON green, OFF red, WAIT amber, UNKNOWN
+gray - each with its own word), every refusing state with its reason, the TIMEOUT
+note, distinct colours and distinct texts, and an exhaustive sweep of 96
+combinations asserting that no unconfirmed state is ever displayed as confirmed and
+that the gate opens only for a confirmed, fresh, online, idle model. It also
+cross-checks the gate against `hmi_model_controls_enabled()`'s rule.
 
 ## Viewport tests
 

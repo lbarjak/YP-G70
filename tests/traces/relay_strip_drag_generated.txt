@@ -1,0 +1,30 @@
+# SYNTHESIZED trace for the TASK-015 boundary-release check (not a device capture).
+#
+# Press on the Q2 button, drag up into the Android status bar, release there.
+# Expected: the press is delivered, then released at the viewport boundary, so
+# the button must NOT toggle and must not stay stuck in the pressed state.
+#
+# Button centre: surface (240, 208) = panel (240, 246). Strip: panel y < 38.
+@sleep 6000
+
+# Frame 1 - touch down on the button
+0003 0035 000000f0
+0003 0036 000000f6
+0003 0032 000001cb
+0003 0030 0000000a
+0000 0002 00000000
+0000 0000 00000000
+# Frame 2 - dragged up into the reserved strip (panel y = 10)
+0003 0035 000000f0
+0003 0036 0000000a
+0003 0032 000001cb
+0003 0030 0000000a
+0000 0002 00000000
+0000 0000 00000000
+# Frame 3 - release inside the strip
+0003 0035 000000f0
+0003 0036 0000000a
+0003 0032 000001cb
+0003 0030 00000000
+0000 0002 00000000
+0000 0000 00000000

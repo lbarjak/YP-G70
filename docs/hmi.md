@@ -134,3 +134,47 @@ still needs a human; see the report for the exact commands.
 - The displayed state can be up to `HMI_STALE_S` (30 s) old before it decays to
   `UNKNOWN`; the heartbeat is 2 s in the reference run.
 - No command history, no logging to disk, no persistence.
+
+## The relay button (TASK-015)
+
+One button per output: the name (`Q2`) and the confirmed state, in **words as
+well as colour**, because a colour alone is not a state.
+
+| View | Colour | Meaning |
+|---|---|---|
+| `ON` | green `0x2E7D32` | the relay itself said ON, on this connection, recently |
+| `OFF` | red `0xC62828` | the relay itself said OFF |
+| `WAIT` | amber `0xF9A825` | a command is in flight; the relay has **not** confirmed anything yet |
+| `UNKNOWN` | gray `0x546E7A` | no feedback yet, stale feedback, link down, or no confirmed value |
+
+Plus a small `TIMEOUT` note when the previous command expired without a
+confirmation. The state word is never changed by a tap: a tap can only produce
+`WAIT` (and then whatever the relay answers).
+
+**When a tap is accepted** (`apps/hmi/relay_view.c`, `relay_view_compute()`):
+link up, a fresh state since this connect, nothing pending, feedback not stale,
+and a confirmed value. Everything else refuses the tap, dims the button, and puts
+the reason on the hint line (`offline - command refused`, `feedback is stale -
+command refused`, `command in flight`, `no confirmation yet - command refused`).
+
+The gate is computed in exactly one function and used both to paint the button and
+to re-check inside the click handler, so the two can never disagree. It mirrors
+`hmi_model_controls_enabled()`: the view is never looser than the model, and is
+stricter only where the model cannot reach (a fresh state with no confirmed
+value).
+
+**Sixteen outputs later** means sixteen `struct relay_button` instances: the
+component takes a name, a size and a click callback, and carries no Q2 knowledge.
+`relay_view.c` is the same for every output; only the topic suffix and the model
+instance differ.
+
+### Looking at it without the device
+
+```bash
+make preview     # builds LVGL for the host and renders 5 frames (480x762 BGRA)
+tools/raw_to_png.py build/preview_off.raw build/preview_off.png --height 762
+```
+
+This is how the component's appearance is verified when the device run is gated:
+the PNGs come from the real widget code and the real fonts, not from a mock-up.
+

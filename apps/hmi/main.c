@@ -19,6 +19,8 @@
 #include "evdev_port.h"
 #include "hmi_model.h"
 #include "hmi_net.h"
+#include "relay_button.h"
+#include "relay_view.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -66,14 +68,10 @@ static void install_signals(void)
 
 struct ui {
     lv_obj_t *link_label;
-    lv_obj_t *state_label;
-    lv_obj_t *state_box;
-    lv_obj_t *switch_btn;
-    lv_obj_t *switch_label;
+    struct relay_button q2;      /* name + confirmed state, one control */
     lv_obj_t *pending_label;
     lv_obj_t *footer_label;
 
-    char shown_state[16];
     char shown_link[96];
     char shown_pending[96];
     char shown_footer[128];
@@ -83,24 +81,26 @@ static struct ui g_ui;
 static struct hmi_model g_model;
 static struct hmi_net g_net;
 
-static lv_color_t state_color(enum hmi_relay r)
+/* The single decision point: what the button shows and whether it accepts a tap.
+ * Kept in one function so the click handler and the repaint can never disagree. */
+static struct relay_view_out current_view(void)
 {
-    switch (r) {
-    case HMI_RELAY_ON: return lv_color_hex(0x2E7D32);
-    case HMI_RELAY_OFF: return lv_color_hex(0x37474F);
-    default: return lv_color_hex(0x8D6E00);
-    }
+    struct relay_view_in in;
+    in.confirmed   = (enum relay_confirmed)g_model.relay;
+    in.link_up     = g_model.link == HMI_LINK_UP;
+    in.fresh_state = g_model.fresh_state;
+    in.pending     = g_model.pending;
+    in.stale       = g_model.fresh_state &&
+                     (g_model.now - g_model.last_state_at) >= HMI_STALE_S;
+    in.timed_out   = g_model.last_pending_timed_out;
+    return relay_view_compute(&in);
 }
 
 static void refresh_ui(void)
 {
-    /* relay state */
-    const char *st = hmi_relay_text(&g_model);
-    if (strcmp(st, g_ui.shown_state) != 0) {
-        snprintf(g_ui.shown_state, sizeof g_ui.shown_state, "%s", st);
-        lv_label_set_text_fmt(g_ui.state_label, "%s", st);
-        lv_obj_set_style_bg_color(g_ui.state_box, state_color(g_model.relay), 0);
-    }
+    /* one button: name, confirmed state, timeout note, and whether it can be used */
+    struct relay_view_out v = current_view();
+    relay_button_apply(&g_ui.q2, &v);
 
     /* link line */
     char link[96];
@@ -114,42 +114,19 @@ static void refresh_ui(void)
                                                                : lv_color_hex(0xEF5350), 0);
     }
 
-    /* switch button: what the user may do now */
-    int enabled = hmi_model_controls_enabled(&g_model);
-    const char *btn_text;
-    if (enabled) {
-        btn_text = g_model.relay == HMI_RELAY_ON ? "SWITCH OFF" : "SWITCH ON";
-    } else if (g_model.pending) {
-        btn_text = "PENDING...";
-    } else if (g_model.link != HMI_LINK_UP) {
-        btn_text = "OFFLINE";
-    } else {
-        btn_text = "WAITING FOR STATE";
-    }
-    if (strcmp(btn_text, lv_label_get_text(g_ui.switch_label)) != 0) {
-        lv_label_set_text(g_ui.switch_label, btn_text);
-    }
-    if (enabled) {
-        lv_obj_clear_state(g_ui.switch_btn, LV_STATE_DISABLED);
-        lv_obj_set_style_bg_color(g_ui.switch_btn,
-                                  g_model.relay == HMI_RELAY_ON ? lv_color_hex(0xB23A3A)
-                                                                : lv_color_hex(0x2D7FF9), 0);
-    } else {
-        lv_obj_add_state(g_ui.switch_btn, LV_STATE_DISABLED);
-        lv_obj_set_style_bg_color(g_ui.switch_btn, lv_color_hex(0x455A64), 0);
-    }
-
-    /* pending / hint line */
+    /* hint line: why the control is inert, or what a tap will do */
     char pending[96];
     if (g_model.pending) {
         snprintf(pending, sizeof pending, "waiting for confirmation (%.0fs timeout)",
                  HMI_PENDING_TIMEOUT_S);
     } else if (g_model.last_pending_timed_out) {
         snprintf(pending, sizeof pending, "no confirmation - state unchanged");
-    } else if (enabled) {
-        snprintf(pending, sizeof pending, "confirmed state received");
+    } else if (v.command_allowed) {
+        snprintf(pending, sizeof pending, "tap to switch %s",
+                 g_model.relay == HMI_RELAY_ON ? "off" : "on");
     } else {
-        snprintf(pending, sizeof pending, "controls disabled");
+        snprintf(pending, sizeof pending, "%s - command refused",
+                 v.reason[0] ? v.reason : "not permitted");
     }
     if (strcmp(pending, g_ui.shown_pending) != 0) {
         snprintf(g_ui.shown_pending, sizeof g_ui.shown_pending, "%s", pending);
@@ -169,10 +146,18 @@ static void refresh_ui(void)
 
 /* ---------------------------------------------------------------- callbacks */
 
-static void switch_cb(lv_event_t *e)
+static void relay_click_cb(lv_event_t *e)
 {
     (void)e;
-    if (!hmi_model_controls_enabled(&g_model)) return;
+
+    /* Re-check the gate here rather than trusting the button's enabled look:
+     * the model can change between the touch and the handler. */
+    struct relay_view_out v = current_view();
+    if (!v.command_allowed) {
+        printf("hmi: tap refused (%s)\n", v.reason[0] ? v.reason : "not permitted");
+        refresh_ui();
+        return;
+    }
 
     /* Ask for the opposite of the confirmed state. */
     int want_on = (g_model.relay != HMI_RELAY_ON);
@@ -251,47 +236,29 @@ static void build_ui(void)
     g_ui.link_label = plain_label(scr, "OFFLINE", &lv_font_montserrat_14, 0xEF5350);
     lv_obj_align(g_ui.link_label, LV_ALIGN_TOP_MID, 0, 46);
 
-    /* confirmed state panel */
-    g_ui.state_box = lv_obj_create(scr);
-    lv_obj_set_size(g_ui.state_box, 400, 150);
-    lv_obj_align(g_ui.state_box, LV_ALIGN_TOP_MID, 0, 80);
-    lv_obj_set_style_radius(g_ui.state_box, 18, 0);
-    lv_obj_set_style_border_width(g_ui.state_box, 0, 0);
-    lv_obj_set_style_bg_color(g_ui.state_box, state_color(HMI_RELAY_UNKNOWN), 0);
+    /* The one control: name and confirmed state in a single button. */
+    relay_button_init(&g_ui.q2, scr, "Q2", 400, 240, relay_click_cb, NULL);
+    lv_obj_align(g_ui.q2.btn, LV_ALIGN_TOP_MID, 0, 88);
 
-    g_ui.state_label = plain_label(g_ui.state_box, "UNKNOWN", &lv_font_montserrat_28, 0xFFFFFF);
-    lv_obj_center(g_ui.state_label);
-
-    /* the one large control */
-    g_ui.switch_btn = lv_button_create(scr);
-    lv_obj_set_size(g_ui.switch_btn, 400, 180);
-    lv_obj_align(g_ui.switch_btn, LV_ALIGN_TOP_MID, 0, 260);
-    lv_obj_add_event_cb(g_ui.switch_btn, switch_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_set_style_radius(g_ui.switch_btn, 22, 0);
-    lv_obj_set_style_bg_color(g_ui.switch_btn, lv_color_hex(0x455A64), 0);
-
-    g_ui.switch_label = plain_label(g_ui.switch_btn, "WAITING FOR STATE",
-                                    &lv_font_montserrat_28, 0xFFFFFF);
-    lv_obj_center(g_ui.switch_label);
-
-    g_ui.pending_label = plain_label(scr, "controls disabled", &lv_font_montserrat_14, 0xFFCA28);
-    lv_obj_align(g_ui.pending_label, LV_ALIGN_TOP_MID, 0, 460);
+    g_ui.pending_label = plain_label(scr, "no confirmation yet - command refused",
+                                     &lv_font_montserrat_14, 0xFFCA28);
+    lv_obj_align(g_ui.pending_label, LV_ALIGN_TOP_MID, 0, 344);
 
     lv_obj_t *exit_btn = lv_button_create(scr);
     lv_obj_set_size(exit_btn, 200, 80);
-    lv_obj_align(exit_btn, LV_ALIGN_TOP_MID, 0, 540);
+    lv_obj_align(exit_btn, LV_ALIGN_TOP_MID, 0, 400);
     lv_obj_set_style_bg_color(exit_btn, lv_color_hex(0xA03A3A), 0);
     lv_obj_add_event_cb(exit_btn, exit_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *exit_lbl = plain_label(exit_btn, "EXIT", &lv_font_montserrat_20, 0xFFFFFF);
     lv_obj_center(exit_lbl);
 
     g_ui.footer_label = plain_label(scr, "session -", &lv_font_montserrat_14, 0x6B7C93);
-    lv_obj_align(g_ui.footer_label, LV_ALIGN_TOP_MID, 0, 650);
+    lv_obj_align(g_ui.footer_label, LV_ALIGN_TOP_MID, 0, 540);
 
     lv_obj_t *hint = plain_label(scr,
         "state comes only from the relay's own messages",
         &lv_font_montserrat_14, 0x546E7A);
-    lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 700);
+    lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 600);
 
     lv_timer_create(ui_timer_cb, 100, NULL);
 }
