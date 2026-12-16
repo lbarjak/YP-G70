@@ -18,11 +18,13 @@ tests/
 │   ├── proc_scan/       /proc enumeration via getdents64 (opendir fails here)
 │   ├── evdev_caps/      touchscreen capabilities, BTN_TOUCH, EVIOCGRAB
 │   ├── net_dns/         raw DNS client (getaddrinfo is unusable here)
-│   └── mqtt_probe/      native MQTT roundtrip (MQTT-C + non-blocking PAL)
+│   ├── mqtt_probe/      native MQTT roundtrip (MQTT-C + non-blocking PAL)
+│   └── pid_life/        what survives an `adb shell` exit: plain vs setsid (TASK-022)
 ├── traces/              recorded and synthesized getevent traces (text)
 │   ├── cypress_type_a_single_tap.txt          verbatim capture, TASK-003
 │   ├── cypress_type_a_button_taps_generated.txt  synthesized, hits PRESS ME
-│   └── hmi_switch_tap_generated.txt           synthesized, taps the HMI switch
+│   ├── hmi_switch_tap_generated.txt           synthesized, taps the HMI switch
+│   ├── task022_exit_tap_generated.txt         synthesized, taps EXIT in a detached run
 └── host/                runs on the development host, not on the device
     ├── test_evdev_decode.c   decoder: trace replay, queue, BTN_TOUCH paths
     ├── test_hmi_model.c      relay HMI state machine and payload parsing
@@ -31,7 +33,8 @@ tests/
     ├── test_relay_view.c     relay button: state->view mapping and command gating
     ├── test_outputs.c        sixteen outputs: isolation, wired-only routing
     ├── test_config.c         runtime config: parsing, rejections, exact routing
-    └── test_lifecycle.c      sleep/lock state machine: invariants, races
+    ├── test_lifecycle.c      sleep/lock state machine: invariants, races
+    └── test_launch_state.c   launcher ownership: pid identity before any signal (TASK-022)
 ```
 
 ## Why the freestanding sources are symlinks

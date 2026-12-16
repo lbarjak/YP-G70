@@ -1,0 +1,28 @@
+# SYNTHESIZED trace for the TASK-022 standalone run (not a device capture).
+#
+# One tap on the EXIT button of the relay HMI after 3 s, using the Cypress Type A
+# protocol measured in tests/traces/cypress_type_a_single_tap.txt: no BTN_TOUCH,
+# contact is ABS_MT_TOUCH_MAJOR 0x0a down / 0x00 up, frames closed by SYN_REPORT.
+#
+# Button geometry in apps/hmi/main.c: 200x64 at LV_ALIGN_TOP_MID, y=576, so the
+# centre is (240, 608) = (0x0f0, 0x260). The 3 s wait lets the HMI finish its
+# first frame and connect, so the press lands on a live UI.
+#
+# Purpose: prove the UI EXIT path releases the touch grab and exits cleanly from a
+# detached run, without a human tapping the panel.
+@sleep 3000
+
+# Frame 1 - touch down
+0003 0035 000000f0
+0003 0036 00000286
+0003 0032 000001cb
+0003 0030 0000000a
+0000 0002 00000000
+0000 0000 00000000
+# Frame 2 - touch up
+0003 0035 000000f0
+0003 0036 00000286
+0003 0032 000001cb
+0003 0030 00000000
+0000 0002 00000000
+0000 0000 00000000

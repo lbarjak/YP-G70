@@ -59,6 +59,23 @@ static uint32_t tick_cb(void)
     return (uint32_t)(mono_s() * 1000.0);
 }
 
+/* TASK-022: an explicit "I am up" signal for hmi_launch. Without it a launcher can
+ * only guess from a log line or a sleep; a file written after the first frame is
+ * the difference between "started" and "still starting". Written atomically, and
+ * unlinked on a clean exit, so a leftover file always means "not running now". */
+static int write_ready(const char *path)
+{
+    if (!path || !path[0]) return 0;
+    char tmp[160];
+    if (snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp) return -1;
+    FILE *f = fopen(tmp, "w");
+    if (!f) return -1;
+    fprintf(f, "ready pid=%ld\n", (long)getpid());
+    if (fclose(f) != 0) { unlink(tmp); return -1; }
+    if (rename(tmp, path) != 0) { unlink(tmp); return -1; }
+    return 0;
+}
+
 static void install_signals(void)
 {
     struct sigaction sa;
@@ -434,6 +451,7 @@ static void usage(const char *argv0)
            "  --fb NODE           framebuffer node (default %s)\n"
            "  --input NODE        input node (default %s)\n"
            "  --pidfile PATH      pid file (default %s)\n"
+           "  --ready-file PATH   write this file once rendering has started (TASK-022)\n"
            "  --drop-link-after S fault injection: close the link once after S seconds\n"
            "  --verbose-net       log every inbound publish\n"
            "  --display shadow|direct   write strategy (default shadow)\n"
@@ -448,6 +466,7 @@ int main(int argc, char **argv)
     const char *fb_node = DEF_FB_NODE;
     const char *input_node = DEF_INPUT_NODE;
     const char *pidfile = DEF_PIDFILE;
+    const char *ready_file = NULL;
     const char *replay = NULL;
     const char *config_path = DEF_CONFIG;
     const char *bright_path = DEF_BRIGHT;
@@ -471,6 +490,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--fb") && i + 1 < argc) fb_node = argv[++i];
         else if (!strcmp(argv[i], "--input") && i + 1 < argc) input_node = argv[++i];
         else if (!strcmp(argv[i], "--pidfile") && i + 1 < argc) pidfile = argv[++i];
+        else if (!strcmp(argv[i], "--ready-file") && i + 1 < argc) ready_file = argv[++i];
         else if (!strcmp(argv[i], "--drop-link-after") && i + 1 < argc) drop_after = atof(argv[++i]);
         else if (!strcmp(argv[i], "--verbose-net")) verbose_net = 1;
         else if (!strcmp(argv[i], "--display") && i + 1 < argc) {
@@ -597,6 +617,13 @@ int main(int argc, char **argv)
     lv_obj_invalidate(lv_screen_active());
     lv_refr_now(NULL);
     printf("hmi: rendering started\n");
+    /* Evidence that the detach worked, in the log itself: a new session with no
+     * controlling terminal is what lets the HMI outlive the shell that started it. */
+    printf("hmi: session=%ld tty=%d\n", (long)getsid(0), isatty(0) ? 1 : 0);
+    if (ready_file) {
+        if (write_ready(ready_file) == 0) printf("hmi: ready file %s written\n", ready_file);
+        else printf("hmi: warning: cannot write ready file %s\n", ready_file);
+    }
 
     double deadline = seconds > 0 ? mono_s() + seconds : 0.0;
 
@@ -643,6 +670,7 @@ int main(int argc, char **argv)
     evdev_port_close(&ev);
     fbdev_port_close(&fb);
     unlink(pidfile);
+    if (ready_file) unlink(ready_file);
     printf("hmi: clean exit\n");
     return 0;
 }

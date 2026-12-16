@@ -111,11 +111,29 @@ Clean exit: **EXIT** button, `Ctrl-C`, or `--seconds` expiry. Emergency stop:
 make stop-hmi          # or: adb shell kill -15 <pid from /data/local/tmp/mqtt_hmi.pid>
 ```
 
+### Running it without the ADB session (TASK-022)
+
+Everything above ties the HMI to the shell that started it. For Wi-Fi-only
+operation `hmi_launch` starts the same binary detached (`setsid`, stdout/stderr to
+`/data/local/tmp/mqtt_hmi.log`, stdin from `/dev/null`) and confirms the startup
+before returning:
+
+```bash
+make start-hmi         # make stop-hmi / make status-hmi / make log-hmi
+```
+
+Duplicate instances are refused through a kernel `flock` held by the HMI, and a
+stale pid record is never turned into a signal for another process. Design,
+state files, exit codes and the owner's physical validation steps:
+`docs/standalone-hmi.md`.
+
+
 ## Tests
 
 | Test | Where |
 |---|---|
 | Model: parser, transitions, pending, timeout, staleness, reconnect, duplicates | `make test` → `tests/host/test_hmi_model.c` |
+| Launcher ownership: pid identity, stale/zombie/recycled/forged records | `make test` → `tests/host/test_launch_state.c` |
 | Touch decoder (shared with the smoke app) | `make test` → `tests/host/test_evdev_decode.c` |
 | End-to-end roundtrip, rapid taps, timeout, offline, reconnect | device + simulator, see the TASK-006 report |
 

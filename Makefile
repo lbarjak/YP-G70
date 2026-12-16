@@ -60,8 +60,18 @@ STAB_OBJS  := $(patsubst %.c,$(OBJDIR)/%.o,$(STAB_SRCS))
 PAGE_OBJ   := $(OBJDIR)/src/fbdev_page.o
 REMOTE_STAB := $(REMOTE_DIR)/display_stab
 
+# ---- standalone launcher (TASK-022) --------------------------------------
+LAUNCH_SRCS := apps/hmi_launch/main.c apps/hmi_launch/launch_state.c
+LAUNCH_APP  := $(BUILD)/hmi_launch
+LAUNCH_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(LAUNCH_SRCS))
+REMOTE_LAUNCH := $(REMOTE_DIR)/hmi_launch
+REMOTE_HMI_CONF := $(REMOTE_DIR)/hmi.conf
+REMOTE_HMI_LOG  := $(REMOTE_DIR)/mqtt_hmi.log
+HMI_ARGS ?=
+
 .PHONY: all build test fetch-lvgl tools deploy run run-timed stop verify stats png clean distclean help \
-        hmi sim deploy-hmi run-hmi stop-hmi stab deploy-stab run-stab stop-stab
+        hmi sim deploy-hmi run-hmi stop-hmi stab deploy-stab run-stab stop-stab \
+        launcher deploy-launcher start-hmi status-hmi log-hmi deploy-hmi-conf
 
 all: build
 
@@ -79,6 +89,10 @@ help:
 	@echo "make deploy-hmi   - push the HMI to $(REMOTE_DIR)"
 	@echo "make run-hmi      - run the HMI on the device (Ctrl-C = clean exit)"
 	@echo "make stop-hmi     - ADB emergency stop of the HMI"
+	@echo "make start-hmi    - start the HMI detached from the shell (TASK-022); HMI_ARGS=\"...\""
+	@echo "make status-hmi   - is the detached HMI running? which pid, how long?"
+	@echo "make log-hmi      - last LOG_LINES (default 30) lines of the detached log"
+	@echo "make deploy-hmi-conf - push the example config only if none exists on the device"
 	@echo "make stab         - build the display stabilization harness (static ARM)"
 	@echo "make deploy-stab  - push the harness to $(REMOTE_DIR)"
 	@echo "make run-stab     - run the harness (SHADOW=0 for direct mode, HZ=5 for 5 Hz)"
@@ -196,14 +210,73 @@ deploy-hmi: hmi
 run-hmi: deploy-hmi
 	$(ADB) shell $(REMOTE_HMI)
 
-stop-hmi:
-	@pid=$$($(ADB) shell cat /data/local/tmp/mqtt_hmi.pid 2>/dev/null | tr -d '\r\n'); \
-	if [ -n "$$pid" ]; then \
-	    echo "stopping HMI pid $$pid"; \
-	    $(ADB) shell kill -15 $$pid || echo "kill failed: stale pid file?"; \
-	else \
-	    echo "no pid file at /data/local/tmp/mqtt_hmi.pid"; \
+# `adb shell` on this image always returns 0, whatever the command did, and the
+# device shell has no `test`/`[` builtin. So the launcher's exit code is echoed
+# from inside the device shell and parsed here; anything else turns a failed start
+# into a green make target, which is worse than no target at all.
+LAUNCH_RC = '$(REMOTE_LAUNCH) $(1); echo "hmi_launch_rc=$$?"'
+
+stop-hmi: launcher
+	@# The launcher's record identifies the process by pid + birth time + argv[0],
+	@# so a stale record can never become a signal for an unrelated pid. If no
+	@# launcher record exists (an HMI started the old way), fall back to the pid
+	@# file the HMI writes itself.
+	@out=$$($(ADB) shell $(call LAUNCH_RC,stop) 2>&1); \
+	echo "$$out" | grep -v '^hmi_launch_rc='; \
+	rc=$$(echo "$$out" | sed -n 's/^hmi_launch_rc=//p' | tr -d '\r'); \
+	if [ "$$rc" = "1" ]; then \
+	    pid=$$($(ADB) shell cat /data/local/tmp/mqtt_hmi.pid 2>/dev/null | tr -cd '0-9'); \
+	    if [ -n "$$pid" ]; then \
+	        echo "legacy instance pid $$pid: sending SIGTERM (numeric -15)"; \
+	        $(ADB) shell kill -15 $$pid || echo "kill failed: stale pid file?"; \
+	    else \
+	        echo "no pid file at /data/local/tmp/mqtt_hmi.pid"; \
+	    fi; \
+	elif [ "$$rc" != "0" ]; then \
+	    echo "stop-hmi: launcher refused (exit $$rc); nothing was signalled"; \
+	    exit 1; \
 	fi
+
+# ---- standalone HMI: start detached from the ADB shell (TASK-022) ----------
+# `make run-hmi` ties the HMI to the session you ran it in; this does not. The
+# launcher confirms the startup (ready file), records the owner (pid + start time
+# + argv[0]) and refuses a second instance through a kernel flock held by the HMI.
+deploy-hmi-conf:
+	@if $(ADB) shell ls $(REMOTE_HMI_CONF) 2>/dev/null | grep -q 'hmi\.conf'; then \
+	    echo "$(REMOTE_HMI_CONF) exists - not overwriting an owner-edited config"; \
+	else \
+	    $(ADB) push config/hmi.conf.example $(REMOTE_HMI_CONF); \
+	fi
+
+launcher: $(LAUNCH_APP)
+
+$(LAUNCH_APP): $(LAUNCH_OBJS)
+	@printf "link: %s\n" "$@"
+	@$(CC) $(ARCH) $(OPT) $(LINKFLAGS) -o $@ $(LAUNCH_OBJS)
+	$(STRIP) --strip-unneeded $@ 2>/dev/null || true
+	@echo "launcher: $$(stat -c%s $@) bytes"
+
+deploy-launcher: launcher
+	@# toolbox rm has no -f, and adb skips a push whose size matches the remote file
+	-@$(ADB) shell rm $(REMOTE_LAUNCH) 2>/dev/null || true
+	$(ADB) push $(LAUNCH_APP) $(REMOTE_LAUNCH)
+	$(ADB) shell chmod 755 $(REMOTE_LAUNCH)
+	@$(ADB) shell ls -l $(REMOTE_LAUNCH)
+
+start-hmi: deploy-hmi deploy-launcher deploy-hmi-conf
+	@out=$$($(ADB) shell $(call LAUNCH_RC,start -- $(HMI_ARGS)) 2>&1); \
+	echo "$$out" | grep -v '^hmi_launch_rc='; \
+	rc=$$(echo "$$out" | sed -n 's/^hmi_launch_rc=//p' | tr -d '\r'); \
+	if [ "$$rc" != "0" ]; then echo "start-hmi: launcher exit $$rc"; exit 1; fi
+
+status-hmi: deploy-launcher
+	@out=$$($(ADB) shell $(call LAUNCH_RC,status) 2>&1); \
+	echo "$$out" | grep -v '^hmi_launch_rc='; \
+	rc=$$(echo "$$out" | sed -n 's/^hmi_launch_rc=//p' | tr -d '\r'); \
+	if [ "$$rc" != "0" ]; then echo "status-hmi: launcher exit $$rc (1=stopped, 3=stale/unverified)"; fi
+
+log-hmi:
+	@$(ADB) shell cat $(REMOTE_HMI_LOG) 2>/dev/null | tail -n $${LOG_LINES:-30}
 
 $(OBJDIR)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -219,6 +292,7 @@ OUT_TEST   := $(BUILD)/test_outputs
 CFG_TEST   := $(BUILD)/test_config
 LC_TEST    := $(BUILD)/test_lifecycle
 NETQ_TEST  := $(BUILD)/test_netqueue
+LST_TEST   := $(BUILD)/test_launch_state
 PREVIEW   := $(BUILD)/relay_button_preview
 HOSTLVGL_OBJS := $(patsubst third_party/lvgl/src/%.c,$(BUILD)/hostlvgl/%.o,$(LVGL_SRCS))
 
@@ -227,7 +301,7 @@ $(TEST_BIN): tests/host/test_evdev_decode.c src/evdev_decode.c src/evdev_decode.
 	@printf "host test build: %s\n" "$@"
 	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Isrc -o $@ tests/host/test_evdev_decode.c src/evdev_decode.c
 
-test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST) $(OUT_TEST) $(CFG_TEST) $(LC_TEST) $(NETQ_TEST)
+test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST) $(OUT_TEST) $(CFG_TEST) $(LC_TEST) $(NETQ_TEST) $(LST_TEST)
 	@$(TEST_BIN)
 	@echo
 	@$(HMI_TEST)
@@ -245,6 +319,8 @@ test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST) $(OUT_TEST) 
 	@$(LC_TEST)
 	@echo
 	@$(NETQ_TEST)
+	@echo
+	@$(LST_TEST)
 
 # Host-only visual preview of the relay button (no device, no HMI run).
 # Builds LVGL for the host once into build/hostlvgl, then renders one 480x762
@@ -281,6 +357,14 @@ $(NETQ_TEST): tests/host/test_netqueue.c apps/hmi/hmi_net.c apps/hmi/hmi_net.h \
 	@$(HOSTCC) -std=gnu99 -O1 -Wall -Wextra -Iapps/hmi -Ithird_party/mqtt-c/include \
 	    -o $@ tests/host/test_netqueue.c apps/hmi/hmi_net.c apps/hmi/hmi_config.c \
 	    third_party/mqtt-c/src/mqtt.c tests/probes/mqtt_probe/mqtt_pal_posix_nb.c -lpthread
+
+# Launcher ownership/liveness: the pid-identity decision before any signal
+# (TASK-022).
+$(LST_TEST): tests/host/test_launch_state.c apps/hmi_launch/launch_state.c apps/hmi_launch/launch_state.h
+	@mkdir -p $(BUILD)
+	@printf "host test build: %s\n" "$@"
+	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Iapps/hmi_launch -o $@ \
+	    tests/host/test_launch_state.c apps/hmi_launch/launch_state.c
 
 # Sleep/lock lifecycle: the state machine that gates drawing, grab and commands
 # (TASK-018).
@@ -342,6 +426,7 @@ $(OBJDIR)/src/evdev_decode.o $(OBJDIR)/src/evdev_replay.o $(OBJDIR)/src/viewport
 
 $(HMI_OBJS): config/lv_conf.h third_party/lvgl/lv_version.h \
              third_party/mqtt-c/include/mqtt.h apps/hmi/hmi_model.h apps/hmi/hmi_net.h
+$(LAUNCH_OBJS): apps/hmi_launch/launch_state.h
 $(STAB_OBJS): config/lv_conf.h third_party/lvgl/lv_version.h src/fbdev_port.h src/fbdev_page.h
 
 deploy: build

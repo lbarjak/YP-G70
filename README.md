@@ -222,9 +222,10 @@ before publication.
 git clone https://github.com/lbarjak/YP-G70.git && cd YP-G70
 make build          # fetches LVGL v9.2.2 @7f07a12 and MQTT-C, builds static ARM
 make hmi            # the relay HMI (static ARM)
+make launcher       # hmi_launch: start/status/stop without a live ADB shell (TASK-022)
 make sim            # host-side relay simulator (no hardware needed)
 make stab           # display harness used for the measurements
-make test           # 391 host checks, no device required
+make test           # 427 host checks, no device required
 ```
 
 Dependencies are pinned by commit in `scripts/fetch_lvgl.sh` and
@@ -292,6 +293,24 @@ make stop-hmi
 
 On the panel: `EXIT` shuts down cleanly. The 4×4 grid shows sixteen outputs; **only
 Q2 is wired**, the other fifteen are `UNKNOWN` and refuse taps by design.
+
+### Running without the ADB session (TASK-022)
+
+`make run-hmi` ties the HMI to the shell you started it in: close that shell and
+the app dies with it. `hmi_launch` starts the same binary **detached**, so Wi-Fi
+operation does not depend on a live USB session:
+
+```bash
+make start-hmi                 # setsid + redirected stdout, confirms the startup
+make status-hmi                # RUNNING pid=… uptime=… / STOPPED / STALE
+make log-hmi                   # the detached run's log
+make stop-hmi                  # SIGTERM, identity-checked before any kill
+```
+
+A second instance is refused through a kernel `flock` held by the HMI itself; a
+stale pid record can never become a signal for an unrelated process. Design,
+state files, exit codes and the owner's physical validation steps:
+`docs/standalone-hmi.md`.
 
 ### The simulator
 
