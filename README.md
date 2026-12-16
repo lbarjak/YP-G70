@@ -1,6 +1,6 @@
 # YP-G70 — native applications on an obsolete Android multimedia player
 
-**Status: v1.0.0 candidate · experimental · not safety-rated.** This is a research
+**Status: v1.0.0 · experimental · not safety-rated.** This is a research
 and engineering record, not a product. Nothing here has been certified, and the
 safety-relevant behaviour has been validated by a human on one device, not by a test
 suite.
