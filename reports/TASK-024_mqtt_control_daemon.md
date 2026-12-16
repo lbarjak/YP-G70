@@ -5,8 +5,9 @@ MQTT, using the existing `hmi_launch`, with no arbitrary command surface.
 **Branch:** `feature/mqtt-control-daemon` (from `feature/android-launcher-research`
 `e98ae1b`), fast-forwarded into `production` at closeout.
 **Status:** **closed** — owner validation passed (2026-12-16).
-**Commits:** `2233490` (deliverable), `235a641` (its identifier), plus the closeout
-commit that records this section (cited in the commit after it).
+**Commits:** `2233490` (deliverable), `235a641` (its identifier), `c2f51ad`
+(owner validation + closeout), cited by the commit that records it — a commit cannot
+cite its own hash.
 
 ## 1. What was built
 
