@@ -104,7 +104,10 @@ inside the device shell and parses it. A failed start is a failed make target.
   `adb shell /data/local/tmp/mqtt_hmi …` by hand does not take the lock, so the
   launcher's refusal cannot see it. Use `hmi_launch` (or `make start-hmi`).
 - **No persistence.** Nothing restarts the HMI after a reboot, a crash or Android
-  killing the app for memory. That is out of scope by task definition.
+  killing the app for memory. That is out of scope by task definition; why no
+  legitimate boot trigger exists on this stock, non-root image — and what a
+  home-screen icon would and would not buy — is measured in
+  `reports/TASK-023_android_launcher_research.md`.
 - The lock, record and ready file live in `/data/local/tmp`: they are only as
   durable as that directory (its contents do survive reboots on this image, but
   the launcher treats a lock-free record as stale either way).

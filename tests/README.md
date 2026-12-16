@@ -19,7 +19,8 @@ tests/
 │   ├── evdev_caps/      touchscreen capabilities, BTN_TOUCH, EVIOCGRAB
 │   ├── net_dns/         raw DNS client (getaddrinfo is unusable here)
 │   ├── mqtt_probe/      native MQTT roundtrip (MQTT-C + non-blocking PAL)
-│   └── pid_life/        what survives an `adb shell` exit: plain vs setsid (TASK-022)
+│   ├── pid_life/        what survives an `adb shell` exit: plain vs setsid (TASK-022)
+│   └── ssh_precheck/    pty/epoll/fork/urandom/peer-credential checks before any sshd (TASK-023)
 ├── traces/              recorded and synthesized getevent traces (text)
 │   ├── cypress_type_a_single_tap.txt          verbatim capture, TASK-003
 │   ├── cypress_type_a_button_taps_generated.txt  synthesized, hits PRESS ME

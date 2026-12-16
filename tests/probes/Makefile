@@ -25,11 +25,17 @@ PROGS := glibc_matrix/glibc_matrix \
 
 TARGETS := $(addprefix $(OUTDIR)/,$(notdir $(PROGS)))
 
+# SSH prerequisites (TASK-023): openpty lives in libutil, so this one links it.
+SSH_PRECHECK := $(OUTDIR)/ssh_precheck
+$(SSH_PRECHECK): ssh_precheck/ssh_precheck.c
+	@mkdir -p $(OUTDIR)
+	$(CC) $(FLAGS) -o $@ $< -lutil
+
 MQTT_C_DIR := ../../third_party/mqtt-c
 
 .PHONY: all clean mqtt $(PROGS)
 
-all: $(TARGETS)
+all: $(TARGETS) $(SSH_PRECHECK)
 	@echo "probes built in $(OUTDIR)"
 
 define probe_rule
