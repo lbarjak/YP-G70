@@ -4,7 +4,7 @@
 Android 2.3.6, with Wi-Fi MQTT.
 **Branch:** `feature/standalone-hmi` (from `production` `90b35c5`; not merged, not
 tagged).
-**Report commit:** `<TASK-022 report commit>` (see the follow-up commit that
+**Report commit:** `5bcd708` (see the follow-up commit that
 records it).
 
 ## 1. Objective and scope
