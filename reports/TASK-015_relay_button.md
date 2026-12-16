@@ -7,7 +7,8 @@
 - **Device:** Samsung YP-G70, `GINGERBREAD.XXKPL`, 480×800 panel, 480×762 viewport
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/relay-button` (from `feature/hmi-viewport`, **not merged**)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `fdb98bb` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 ## 1. What was asked and what was delivered
 
