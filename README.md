@@ -12,6 +12,15 @@ talking MQTT, with **no root, no kernel change and no bootloader work**. On top 
 that it runs an LVGL relay control panel that talks to a real PLC through MQTT and
 Node-RED, and refuses to command anything the PLC has not confirmed.
 
+<p align="center">
+  <img src="docs/images/yp-g70-hmi.jpg" alt="YP-G70 running the relay HMI: 4x4 output grid, Q2 ON" height="360">
+  &nbsp;&nbsp;&nbsp;
+  <img src="docs/images/yp-g70.jpg" alt="YP-G70 rear, serial number redacted" height="360">
+</p>
+
+<p align="center"><em>The reference unit: the HMI on the panel (status bar still Android's)
+and the device itself. Photos: the project owner.</em></p>
+
 ## Why
 
 Old Android hardware usually dies of software, not of hardware. This project asks a
@@ -190,22 +199,14 @@ and a commit id. Branches are pushed and never merged without the owner's decisi
 
 ## Photos
 
-Owner-supplied photographs are **pending**. When they arrive, place them at:
+Both photographs above were taken by the owner on this unit. The front one is the HMI
+mid-session: the Android status bar is still the framework's, `Q2` reads **ON** from
+real PLC feedback, and the other fifteen outputs are `UNKNOWN` because they have no
+contract. The rear one shows the device as it is.
 
-| File | Content | Notes |
-|---|---|---|
-| `docs/images/yp-g70-hmi.jpg` | front: the device running the HMI | the status bar must be visible above the panel |
-| `docs/images/yp-g70-back.jpg` | rear of the device | **redact the serial number** before publishing; strip EXIF |
-
-Then add to this section:
-
-```markdown
-![HMI on the device](docs/images/yp-g70-hmi.jpg)
-![Rear of the device](docs/images/yp-g70-back.jpg)
-```
-
-They are not linked here yet, on purpose: no placeholders, no broken images. See
-`docs/images/README.md` for the redaction checklist.
+They are committed at 800 px height with **EXIF and GPS stripped**, and the serial
+number on the rear label is covered by a solid fill (not a blur, nothing recoverable)
+before publication.
 
 ## Prerequisites
 
