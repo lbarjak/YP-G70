@@ -6,7 +6,8 @@
 - **Subject:** `embedded-linux-arm-probing`, the one learned skill in this profile
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/skill-consolidation` (from `feature/sleep-investigation`, **not merged**)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `9a4b337` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 ## 1. Owner validation recorded
 
