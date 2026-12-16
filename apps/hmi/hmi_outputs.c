@@ -1,26 +1,25 @@
 /* see hmi_outputs.h */
 #include "hmi_outputs.h"
 
+#include <stdio.h>
 #include <string.h>
 
-/* The names are static so the button labels can point at them without lifetime
- * games. Q10..Q16 are two-digit, which the grid's label font has to fit. */
-static const char *const k_names[HMI_OUTPUT_COUNT] = {
-    "Q1",  "Q2",  "Q3",  "Q4",
-    "Q5",  "Q6",  "Q7",  "Q8",
-    "Q9",  "Q10", "Q11", "Q12",
-    "Q13", "Q14", "Q15", "Q16",
-};
-
-void hmi_outputs_init(struct hmi_outputs *o, const char *session)
+void hmi_outputs_init_from_config(struct hmi_outputs *o, const struct hmi_config *cfg)
 {
     memset(o, 0, sizeof(*o));
     for (int i = 0; i < HMI_OUTPUT_COUNT; i++) {
-        hmi_model_init(&o->model[i], session);
-        o->name[i] = k_names[i];
-        /* Exactly one output has a contract. Everything else stays UNKNOWN with
-         * no link, which is what the grid is supposed to look like. */
-        o->wired[i] = (i == HMI_OUTPUT_Q2) ? 1 : 0;
+        /* The model's session string is diagnostics only; the topics that matter
+         * are the explicit ones in the configuration. */
+        hmi_model_init(&o->model[i], cfg ? cfg->session : "");
+        if (cfg) hmi_model_set_stale(&o->model[i], (double)cfg->freshness_s);
+        o->wired[i] = (cfg && cfg->out[i].enabled) ? 1 : 0;
+        if (o->wired[i] && cfg->out[i].label[0]) {
+            snprintf(o->name[i], sizeof o->name[i], "%s", cfg->out[i].label);
+        } else {
+            /* A disabled slot still needs a visible name, or the grid would show
+             * six unlabelled boxes and the eye could not tell which is which. */
+            snprintf(o->name[i], sizeof o->name[i], "Q%d", i + 1);
+        }
     }
 }
 
@@ -47,6 +46,14 @@ int hmi_outputs_is_wired(const struct hmi_outputs *o, int idx)
 const char *hmi_outputs_name(const struct hmi_outputs *o, int idx)
 {
     return valid(o, idx) ? o->name[idx] : "??";
+}
+
+int hmi_outputs_enabled_count(const struct hmi_outputs *o)
+{
+    if (!o) return 0;
+    int n = 0;
+    for (int i = 0; i < HMI_OUTPUT_COUNT; i++) n += o->wired[i] ? 1 : 0;
+    return n;
 }
 
 /* Every routed update funnels through here, so there is exactly one place where

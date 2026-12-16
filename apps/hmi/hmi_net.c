@@ -16,13 +16,9 @@
 
 #include "mqtt.h"
 
-/* Every topic lives under one session namespace: ypg70/test/hmi/<session>/...
- * The prefix is part of the format on purpose - a bare "<session>/set" would
- * silently step outside the reserved namespace. */
-#define TOPIC_PREFIX "ypg70/test/hmi/%s"
-#define TOPIC_SET    TOPIC_PREFIX "/set"
-#define TOPIC_STATE  TOPIC_PREFIX "/state"
-#define TOPIC_AVAIL  TOPIC_PREFIX "/availability"
+/* Topics are no longer derived here (TASK-017). They come from the validated
+ * configuration, one exact string per output, so subscription and routing use the
+ * same bytes and cannot drift apart. */
 
 #define SEND_BUF 2048
 #define RECV_BUF 2048
@@ -37,12 +33,14 @@ static double mono_s(void)
     return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
 }
 
-void hmi_net_push_event(struct hmi_net *n, enum hmi_event_type type, const char *payload, size_t len)
+void hmi_net_push_event(struct hmi_net *n, enum hmi_event_type type, int out,
+                        const char *payload, size_t len)
 {
     pthread_mutex_lock(&n->mtx);
     int next = (n->ev_tail + 1) % HMI_EVQ;
     if (next != n->ev_head) {           /* drop when full: the UI is behind */
         n->evq[n->ev_tail].type = type;
+        n->evq[n->ev_tail].out = out;
         size_t c = len < sizeof n->evq[n->ev_tail].payload - 1 ? len : sizeof n->evq[n->ev_tail].payload - 1;
         if (payload) memcpy(n->evq[n->ev_tail].payload, payload, c);
         else c = 0;
@@ -65,13 +63,14 @@ int hmi_net_poll(struct hmi_net *n, struct hmi_event *out)
     return got;
 }
 
-int hmi_net_send_command(struct hmi_net *n, int on)
+int hmi_net_send_command(struct hmi_net *n, int idx, int on)
 {
     int queued = 0;
     pthread_mutex_lock(&n->mtx);
     if (!n->cmd_pending) {
         n->cmd_pending = 1;
         n->cmd_on = on ? 1 : 0;
+        n->cmd_idx = idx;
         queued = 1;
     }
     pthread_mutex_unlock(&n->mtx);
@@ -85,24 +84,32 @@ static void on_publish(void **state, struct mqtt_response_publish *pub)
     struct hmi_net *n = (struct hmi_net *)(*state);
     if (!n) return;
 
-    /* topic is "<session>/state" or "<session>/availability" */
     const char *t = (const char *)pub->topic_name;
-    size_t tlen = pub->topic_name_size;
+    const size_t tlen = pub->topic_name_size;
 
     if (n->cfg.verbose) {
         printf("net: rx topic=%.*s payload=%.*s\n", (int)tlen, t,
                (int)pub->application_message_size, (const char *)pub->application_message);
     }
 
-    if (tlen > 6 && !strncmp(t + tlen - 6, "/state", 6)) {
-        hmi_net_push_event(n, HMI_EV_STATE, (const char *)pub->application_message,
-                           pub->application_message_size);
-    } else if (tlen > 13 && !strncmp(t + tlen - 13, "/availability", 13)) {
-        hmi_net_push_event(n, HMI_EV_AVAIL, (const char *)pub->application_message,
-                           pub->application_message_size);
-    } else {
-        hmi_net_push_event(n, HMI_EV_NOTE, "unexpected topic", strlen("unexpected topic"));
+    int idx = -1;
+    enum hmi_topic_kind kind = HMI_TOPIC_NONE;
+    if (n->cfg.conf && hmi_config_route(n->cfg.conf, t, tlen, &idx, &kind)) {
+        if (kind == HMI_TOPIC_STATE) {
+            hmi_net_push_event(n, HMI_EV_STATE, idx, (const char *)pub->application_message,
+                               pub->application_message_size);
+            return;
+        }
+        if (kind == HMI_TOPIC_AVAIL) {
+            hmi_net_push_event(n, HMI_EV_AVAIL, idx, (const char *)pub->application_message,
+                               pub->application_message_size);
+            return;
+        }
     }
+
+    /* A topic nobody configured is worth saying out loud: either the broker has
+     * something else on this connection, or the config is wrong. */
+    hmi_net_push_event(n, HMI_EV_NOTE, -1, "unexpected topic", strlen("unexpected topic"));
 }
 
 /* ---- TCP --------------------------------------------------------------- */
@@ -146,7 +153,6 @@ struct worker_ctx {
     struct mqtt_client client;
     uint8_t sendbuf[SEND_BUF];
     uint8_t recvbuf[RECV_BUF];
-    char topic_set[128], topic_state[128], topic_avail[128];
     double connected_at;
     int dropped_once;
 };
@@ -157,7 +163,7 @@ static void close_link(struct worker_ctx *w, int announce)
         close(w->fd);
         w->fd = -1;
     }
-    if (announce) hmi_net_push_event(w->n, HMI_EV_LINK_DOWN, NULL, 0);
+    if (announce) hmi_net_push_event(w->n, HMI_EV_LINK_DOWN, -1, NULL, 0);
 }
 
 static int open_link(struct worker_ctx *w)
@@ -177,11 +183,21 @@ static int open_link(struct worker_ctx *w)
                      MQTT_CONNECT_CLEAN_SESSION, KEEPALIVE_S);
     if (e != MQTT_OK) { close(w->fd); w->fd = -1; return -1; }
 
-    /* Resubscribe on every connect: a clean session forgets subscriptions. */
-    e = mqtt_subscribe(&w->client, w->topic_state, 1);
-    if (e != MQTT_OK) { close(w->fd); w->fd = -1; return -1; }
-    e = mqtt_subscribe(&w->client, w->topic_avail, 1);
-    if (e != MQTT_OK) { close(w->fd); w->fd = -1; return -1; }
+    /* Resubscribe on every connect: a clean session forgets subscriptions. Only
+     * configured, enabled outputs are subscribed - nothing else, ever. */
+    const struct hmi_config *cfg = n->cfg.conf;
+    if (!cfg) { close(w->fd); w->fd = -1; return -1; }
+    for (int i = 0; i < HMI_CFG_OUTPUTS; i++) {
+        if (!cfg->out[i].enabled) continue;
+        if (cfg->out[i].state[0]) {
+            e = mqtt_subscribe(&w->client, cfg->out[i].state, 1);
+            if (e != MQTT_OK) { close(w->fd); w->fd = -1; return -1; }
+        }
+        if (cfg->out[i].avail[0]) {
+            e = mqtt_subscribe(&w->client, cfg->out[i].avail, 1);
+            if (e != MQTT_OK) { close(w->fd); w->fd = -1; return -1; }
+        }
+    }
 
     /* Drop anything left over from a previous session: no replay, ever. */
     pthread_mutex_lock(&n->mtx);
@@ -190,18 +206,32 @@ static int open_link(struct worker_ctx *w)
 
     n->connects++;
     w->connected_at = mono_s();
-    hmi_net_push_event(n, HMI_EV_LINK_UP, NULL, 0);
+    for (int i = 0; i < HMI_CFG_OUTPUTS; i++) {
+        if (n->cfg.conf->out[i].enabled) {
+            hmi_net_push_event(n, HMI_EV_LINK_UP, i, NULL, 0);
+        }
+    }
     return 0;
 }
 
-static int publish_command(struct worker_ctx *w, int on)
+static int publish_command(struct worker_ctx *w, int idx, int on)
 {
+    const struct hmi_config *cfg = w->n->cfg.conf;
+    if (!cfg || idx < 0 || idx >= HMI_CFG_OUTPUTS || !cfg->out[idx].enabled ||
+        !cfg->out[idx].cmd[0]) {
+        /* Refuse rather than guess a topic: an unconfigured output has no
+         * command path at all. */
+        w->n->publish_errors++;
+        hmi_net_push_event(w->n, HMI_EV_NOTE, idx, "no command topic", strlen("no command topic"));
+        return -1;
+    }
+
     const char *payload = on ? "true" : "false";
-    enum MQTTErrors e = mqtt_publish(&w->client, w->topic_set, payload, strlen(payload),
+    enum MQTTErrors e = mqtt_publish(&w->client, cfg->out[idx].cmd, payload, strlen(payload),
                                      MQTT_PUBLISH_QOS_1 /* never retained */);
     if (e != MQTT_OK) {
         w->n->publish_errors++;
-        hmi_net_push_event(w->n, HMI_EV_NOTE, mqtt_error_str(e), strlen(mqtt_error_str(e)));
+        hmi_net_push_event(w->n, HMI_EV_NOTE, idx, mqtt_error_str(e), strlen(mqtt_error_str(e)));
         return -1;
     }
     return 0;
@@ -213,17 +243,13 @@ static void *worker_main(void *arg)
     struct hmi_net *n = w->n;
     unsigned backoff = 1;
 
-    snprintf(w->topic_set, sizeof w->topic_set, TOPIC_SET, n->cfg.session);
-    snprintf(w->topic_state, sizeof w->topic_state, TOPIC_STATE, n->cfg.session);
-    snprintf(w->topic_avail, sizeof w->topic_avail, TOPIC_AVAIL, n->cfg.session);
-
     w->fd = -1;
 
     while (n->running) {
         if (w->fd < 0) {
             if (open_link(w) != 0) {
                 n->backoffs++;
-                hmi_net_push_event(n, HMI_EV_NOTE, "broker unreachable, retrying",
+                hmi_net_push_event(n, HMI_EV_NOTE, -1, "broker unreachable, retrying",
                                strlen("broker unreachable, retrying"));
                 for (unsigned s = 0; s < backoff * 10 && n->running; s++) usleep(100000);
                 backoff = backoff < 32 ? backoff * 2 : 32;
@@ -235,23 +261,28 @@ static void *worker_main(void *arg)
         enum MQTTErrors e = mqtt_sync(&w->client);
         if (e != MQTT_OK) {
             n->sync_errors++;
-            hmi_net_push_event(n, HMI_EV_NOTE, mqtt_error_str(e), strlen(mqtt_error_str(e)));
+            hmi_net_push_event(n, HMI_EV_NOTE, -1, mqtt_error_str(e), strlen(mqtt_error_str(e)));
             close_link(w, 1);
             continue;
         }
 
         /* One command at most, and only while connected. */
-        int have_cmd = 0, cmd_on = 0;
+        int have_cmd = 0, cmd_on = 0, cmd_idx = -1;
         pthread_mutex_lock(&n->mtx);
-        if (n->cmd_pending) { have_cmd = 1; cmd_on = n->cmd_on; n->cmd_pending = 0; }
+        if (n->cmd_pending) {
+            have_cmd = 1;
+            cmd_on = n->cmd_on;
+            cmd_idx = n->cmd_idx;
+            n->cmd_pending = 0;
+        }
         pthread_mutex_unlock(&n->mtx);
-        if (have_cmd) publish_command(w, cmd_on);
+        if (have_cmd) publish_command(w, cmd_idx, cmd_on);
 
         /* Test-only fault injection. */
         if (n->cfg.drop_link_after > 0 && !w->dropped_once &&
             mono_s() - w->connected_at >= n->cfg.drop_link_after) {
             w->dropped_once = 1;
-            hmi_net_push_event(n, HMI_EV_NOTE, "fault injection: link closed",
+            hmi_net_push_event(n, HMI_EV_NOTE, -1, "fault injection: link closed",
                                strlen("fault injection: link closed"));
             close_link(w, 1);
             continue;

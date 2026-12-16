@@ -29,7 +29,8 @@ tests/
     ├── test_fbdev_page.c     framebuffer page arithmetic, clipping, row copy
     ├── test_viewport.c       status-bar viewport: mapping, clipping, boundary release
     ├── test_relay_view.c     relay button: state->view mapping and command gating
-    └── test_outputs.c        sixteen outputs: isolation, wired-only routing
+    ├── test_outputs.c        sixteen outputs: isolation, wired-only routing
+    └── test_config.c         runtime config: parsing, rejections, exact routing
 ```
 
 ## Why the freestanding sources are symlinks
@@ -65,6 +66,15 @@ $ make -C tests/freestanding/hello && make -C tests/freestanding/draw \
   dependency. See `docs/mqtt.md`.
 - The host test needs the repository root as the working directory: it opens
   `tests/traces/...` by relative path (`make test` does this correctly).
+
+## Configuration tests
+
+`test_config.c` covers the runtime configuration: the valid minimal file, exact
+topic routing, two enabled outputs routing to two different slots, the shipped
+example, and about thirty rejection cases (missing sections and keys, invalid IPv4,
+port/freshness range, duplicate sections/keys/topics, disabled-with-topics,
+enabled-without-label/cmd/state, cmd==state, wildcard and malformed topics,
+out-of-range slots, keys outside a section).
 
 ## Multi-output tests
 

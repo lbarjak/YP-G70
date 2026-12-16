@@ -135,6 +135,14 @@ still needs a human; see the report for the exact commands.
   `UNKNOWN`; the heartbeat is 2 s in the reference run.
 - No command history, no logging to disk, no persistence.
 
+## Configuration (TASK-017)
+
+Wiring is data now, not code: broker, port, which outputs exist, their labels and
+their exact topics come from a validated runtime file, and the HMI refuses to start
+without one. Format, validation rules and the deployment procedure:
+`docs/hmi-config.md`. Shipped example: `config/hmi.conf.example` (Q2 enabled on the
+demo topics, the other fifteen disabled).
+
 ## Sixteen outputs (TASK-016)
 
 The screen is a 4x4 grid of `Q1`..`Q16`, each cell a `relay_button` in its compact

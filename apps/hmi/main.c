@@ -18,6 +18,7 @@
 #include "fbdev_port.h"
 #include "evdev_port.h"
 #include "hmi_model.h"
+#include "hmi_config.h"
 #include "hmi_outputs.h"
 #include "hmi_net.h"
 #include "relay_button.h"
@@ -34,8 +35,10 @@
 #define DEF_FB_NODE "/dev/graphics/fb0"
 #define DEF_INPUT_NODE "/dev/input/event5"
 #define DEF_PIDFILE "/data/local/tmp/mqtt_hmi.pid"
-#define DEF_HOST "192.168.1.118"
-#define DEF_PORT 1883
+/* No broker/topic defaults here: they come from the configuration file, and a
+ * missing file is a hard error. Only the device paths keep defaults, because they
+ * are properties of the hardware, not of the wiring. */
+#define DEF_CONFIG "/data/local/tmp/hmi.conf"
 
 static volatile sig_atomic_t g_stop = 0;
 static void on_signal(int sig) { (void)sig; g_stop = 1; }
@@ -72,9 +75,9 @@ struct ui {
     lv_obj_t *pending_label;
     lv_obj_t *footer_label;
 
-    char shown_link[96];
-    char shown_pending[96];
-    char shown_footer[128];
+    char shown_link[160];
+    char shown_pending[192];
+    char shown_footer[160];
 };
 
 static struct ui g_ui;
@@ -86,7 +89,6 @@ static struct hmi_net g_net;
  * which output it belongs to without a lookup by label text. */
 static int g_btn_index[HMI_OUTPUT_COUNT];
 
-#define Q2_MODEL (hmi_outputs_model(&g_out, HMI_OUTPUT_Q2))
 
 /* The single decision point: what one button shows and whether it accepts a tap.
  * Kept in one function so the click handler and the repaint can never disagree.
@@ -116,47 +118,68 @@ static void refresh_ui(void)
         relay_button_apply(&g_btn[i], &v);
     }
 
-    const struct hmi_model *q2 = hmi_outputs_model_c(&g_out, HMI_OUTPUT_Q2);
-    if (!q2) return;
+    const struct hmi_model *first = NULL;
+    for (int i = 0; i < HMI_OUTPUT_COUNT; i++) {
+        if (hmi_outputs_is_wired(&g_out, i)) { first = hmi_outputs_model_c(&g_out, i); break; }
+    }
 
-    /* link line - the only output with a contract is Q2, so this is its link */
-    char link[96];
-    snprintf(link, sizeof link, "%s   %s:%d", hmi_link_text(q2),
-             g_net.cfg.host, g_net.cfg.port);
+    /* link line: one broker link, so one state - but name how many outputs ride it */
+    char link[128];
+    snprintf(link, sizeof link, "%s   %s:%d   %d/%d wired",
+             (first && first->link == HMI_LINK_UP) ? "ONLINE" : "OFFLINE",
+             g_net.cfg.host, g_net.cfg.port,
+             hmi_outputs_enabled_count(&g_out), HMI_OUTPUT_COUNT);
     if (strcmp(link, g_ui.shown_link) != 0) {
         snprintf(g_ui.shown_link, sizeof g_ui.shown_link, "%s", link);
         lv_label_set_text(g_ui.link_label, link);
         lv_obj_set_style_text_color(g_ui.link_label,
-                                    q2->link == HMI_LINK_UP ? lv_color_hex(0x66BB6A)
-                                                            : lv_color_hex(0xEF5350), 0);
+                                    (first && first->link == HMI_LINK_UP) ? lv_color_hex(0x66BB6A)
+                                                                         : lv_color_hex(0xEF5350), 0);
     }
 
-    /* hint line: Q2 is the only output that can be operated */
-    struct relay_view_out v2 = view_for(HMI_OUTPUT_Q2);
-    char pending[96];
-    if (q2->pending) {
-        snprintf(pending, sizeof pending, "Q2: waiting for confirmation (%.0fs timeout)",
-                 HMI_PENDING_TIMEOUT_S);
-    } else if (q2->last_pending_timed_out) {
-        snprintf(pending, sizeof pending, "Q2: no confirmation - state unchanged");
-    } else if (v2.command_allowed) {
-        snprintf(pending, sizeof pending, "Q2: tap to switch %s",
-                 q2->relay == HMI_RELAY_ON ? "off" : "on");
-    } else {
-        snprintf(pending, sizeof pending, "Q2: %s - command refused",
-                 v2.reason[0] ? v2.reason : "not permitted");
+    /* hint line: the most urgent thing anyone needs to know, in one line */
+    char pending[192] = "";
+    for (int i = 0; i < HMI_OUTPUT_COUNT && !pending[0]; i++) {
+        if (!hmi_outputs_is_wired(&g_out, i)) continue;
+        const struct hmi_model *m = hmi_outputs_model_c(&g_out, i);
+        if (m->pending) {
+            snprintf(pending, sizeof pending, "%s: waiting for confirmation (%.0fs timeout)",
+                     hmi_outputs_name(&g_out, i), HMI_PENDING_TIMEOUT_S);
+        }
+    }
+    for (int i = 0; i < HMI_OUTPUT_COUNT && !pending[0]; i++) {
+        if (!hmi_outputs_is_wired(&g_out, i)) continue;
+        if (hmi_outputs_model_c(&g_out, i)->last_pending_timed_out) {
+            snprintf(pending, sizeof pending, "%s: no confirmation - state unchanged",
+                     hmi_outputs_name(&g_out, i));
+        }
+    }
+    if (!pending[0]) {
+        int open = 0;
+        for (int i = 0; i < HMI_OUTPUT_COUNT; i++) {
+            if (hmi_outputs_is_wired(&g_out, i) && view_for(i).command_allowed) open++;
+        }
+        if (open > 0) snprintf(pending, sizeof pending, "%d output%s ready - tap to switch",
+                               open, open == 1 ? "" : "s");
+        else snprintf(pending, sizeof pending, "no output has fresh confirmed feedback");
     }
     if (strcmp(pending, g_ui.shown_pending) != 0) {
         snprintf(g_ui.shown_pending, sizeof g_ui.shown_pending, "%s", pending);
         lv_label_set_text(g_ui.pending_label, pending);
     }
 
-    /* footer: session, Q2 counters, and proof that unwired outputs were asked for
-     * and refused (it stays 0 unless something is misrouted) */
-    char footer[128];
+    /* footer: totals across wired outputs, plus the misroute counter */
+    unsigned long rx = 0, tx = 0, to = 0;
+    for (int i = 0; i < HMI_OUTPUT_COUNT; i++) {
+        if (!hmi_outputs_is_wired(&g_out, i)) continue;
+        const struct hmi_model *m = hmi_outputs_model_c(&g_out, i);
+        rx += m->states_rx;
+        tx += m->commands_tx;
+        to += m->pending_timeouts;
+    }
+    char footer[160];
     snprintf(footer, sizeof footer, "%s  rx %lu tx %lu to %lu  refused %lu",
-             q2->session, q2->states_rx, q2->commands_tx, q2->pending_timeouts,
-             g_out.rejected_routing);
+             g_net.cfg.session, rx, tx, to, g_out.rejected_routing);
     if (strcmp(footer, g_ui.shown_footer) != 0) {
         snprintf(g_ui.shown_footer, sizeof g_ui.shown_footer, "%s", footer);
         lv_label_set_text(g_ui.footer_label, footer);
@@ -183,7 +206,7 @@ static void relay_click_cb(lv_event_t *e)
     const int want_on = (m->relay != HMI_RELAY_ON);
     if (!hmi_outputs_command(&g_out, idx, want_on)) return;
 
-    if (!hmi_net_send_command(&g_net, want_on)) {
+    if (!hmi_net_send_command(&g_net, idx, want_on)) {
         printf("hmi: command %s not queued (worker busy)\n", want_on ? "true" : "false");
     } else {
         printf("hmi: command %s queued for %s\n", want_on ? "true" : "false",
@@ -207,21 +230,21 @@ static void ui_timer_cb(lv_timer_t *t)
         switch (ev.type) {
         case HMI_EV_LINK_UP:
             printf("hmi: LINK_UP\n");
-            hmi_outputs_link_up(&g_out, HMI_OUTPUT_Q2);
+            hmi_outputs_link_up(&g_out, ev.out);
             break;
         case HMI_EV_LINK_DOWN:
             printf("hmi: LINK_DOWN\n");
-            hmi_outputs_link_down(&g_out, HMI_OUTPUT_Q2);
+            hmi_outputs_link_down(&g_out, ev.out);
             break;
         case HMI_EV_STATE:
             printf("hmi: STATE \"%s\"\n", ev.payload);
-            if (!hmi_outputs_state(&g_out, HMI_OUTPUT_Q2, ev.payload, strlen(ev.payload))) {
+            if (!hmi_outputs_state(&g_out, ev.out, ev.payload, strlen(ev.payload))) {
                 printf("hmi: malformed state payload ignored\n");
             }
             break;
         case HMI_EV_AVAIL:
             printf("hmi: AVAILABILITY \"%s\"\n", ev.payload);
-            hmi_outputs_availability(&g_out, HMI_OUTPUT_Q2, ev.payload, strlen(ev.payload));
+            hmi_outputs_availability(&g_out, ev.out, ev.payload, strlen(ev.payload));
             break;
         case HMI_EV_NOTE:
             printf("hmi: note: %s\n", ev.payload);
@@ -251,7 +274,10 @@ static void build_ui(void)
     lv_obj_set_style_bg_color(scr, lv_color_hex(0x101820), 0);
     lv_obj_set_style_text_color(scr, lv_color_hex(0xE8EEF6), 0);
 
-    lv_obj_t *title = plain_label(scr, "Relay outputs - Q2 wired", &lv_font_montserrat_20, 0xE8EEF6);
+    char title_text[48];
+    snprintf(title_text, sizeof title_text, "Relay outputs - %d wired",
+             hmi_outputs_enabled_count(&g_out));
+    lv_obj_t *title = plain_label(scr, title_text, &lv_font_montserrat_20, 0xE8EEF6);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
 
     g_ui.link_label = plain_label(scr, "OFFLINE", &lv_font_montserrat_14, 0xEF5350);
@@ -270,7 +296,7 @@ static void build_ui(void)
                      margin + col * (cell + gap), top + row * (cell + gap));
     }
 
-    g_ui.pending_label = plain_label(scr, "Q2: no confirmation yet - command refused",
+    g_ui.pending_label = plain_label(scr, "no output has fresh confirmed feedback",
                                      &lv_font_montserrat_14, 0xFFCA28);
     lv_obj_align(g_ui.pending_label, LV_ALIGN_TOP_MID, 0, 550);
 
@@ -286,7 +312,7 @@ static void build_ui(void)
     lv_obj_align(g_ui.footer_label, LV_ALIGN_TOP_MID, 0, 648);
 
     lv_obj_t *hint = plain_label(scr,
-        "Q1, Q3-Q16: no contract - UNKNOWN and disabled by design",
+        "disabled outputs: no topics, UNKNOWN, cannot be commanded",
         &lv_font_montserrat_14, 0x546E7A);
     lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 674);
 
@@ -302,16 +328,21 @@ static void build_ui(void)
 
 static void usage(const char *argv0)
 {
-    printf("usage: %s [--host IP] [--port N] [--session NAME] [--client-id ID]\n"
-           "          [--seconds N] [--replay TRACE] [--no-grab] [--fb NODE]\n"
-           "          [--input NODE] [--pidfile PATH] [--drop-link-after S]\n"
-           "          [--verbose-net] [--display direct|shadow] [--refresh event|N]\n"
-           "          [--statusbar N] [--help]\n"
-           "  --statusbar N     rows reserved for the Android status bar (default 38)\n"
-           "          [--help]\n"
-           "  --display shadow  opt-in full-frame redraw from a coherent shadow buffer\n"
-           "  --refresh N       cap the presenter at N frames/s (shadow mode)\n",
-           argv0);
+    printf("usage: %s --config PATH [options]\n"
+           "  --config PATH       runtime wiring; required, no built-in fallback\n"
+           "  --seconds N         run for N seconds then exit cleanly\n"
+           "  --replay TRACE      drive input from a recorded trace\n"
+           "  --no-grab           do not EVIOCGRAB the touch device\n"
+           "  --fb NODE           framebuffer node (default %s)\n"
+           "  --input NODE        input node (default %s)\n"
+           "  --pidfile PATH      pid file (default %s)\n"
+           "  --drop-link-after S fault injection: close the link once after S seconds\n"
+           "  --verbose-net       log every inbound publish\n"
+           "  --display shadow|direct   write strategy (default shadow)\n"
+           "  --refresh event|N   presenter rate (default 5)\n"
+           "  --statusbar N       rows reserved for the Android status bar (default 38)\n"
+           "  --help\n",
+           argv0, DEF_FB_NODE, DEF_INPUT_NODE, DEF_PIDFILE);
 }
 
 int main(int argc, char **argv)
@@ -320,9 +351,7 @@ int main(int argc, char **argv)
     const char *input_node = DEF_INPUT_NODE;
     const char *pidfile = DEF_PIDFILE;
     const char *replay = NULL;
-    char host[64];
-    snprintf(host, sizeof host, "%s", DEF_HOST);
-    int port = DEF_PORT;
+    const char *config_path = DEF_CONFIG;
     int seconds = 0;
     int grab = 1;
     int verbose_net = 0;
@@ -330,17 +359,10 @@ int main(int argc, char **argv)
     uint32_t display_hz = 5;                /* TASK-014 default: 5 Hz presenter   */
     int statusbar = 38;                     /* TASK-014: reserved top rows        */
     double drop_after = 0;
-    char session[HMI_SESSION_MAX];
     char client_id[HMI_SESSION_MAX * 2];
 
-    unsigned long stamp = (unsigned long)time(NULL);
-    snprintf(session, sizeof session, "s%lu", stamp);
-    snprintf(client_id, sizeof client_id, "ypg70-hmi-%ld-%lu", (long)getpid(), stamp);
-
     for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--host") && i + 1 < argc) snprintf(host, sizeof host, "%s", argv[++i]);
-        else if (!strcmp(argv[i], "--port") && i + 1 < argc) port = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--session") && i + 1 < argc) snprintf(session, sizeof session, "%s", argv[++i]);
+        if (!strcmp(argv[i], "--config") && i + 1 < argc) config_path = argv[++i];
         else if (!strcmp(argv[i], "--client-id") && i + 1 < argc) snprintf(client_id, sizeof client_id, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--replay") && i + 1 < argc) replay = argv[++i];
@@ -372,11 +394,35 @@ int main(int argc, char **argv)
     }
 
     setvbuf(stdout, NULL, _IOLBF, 0);
+
+    /* Configuration first, before the framebuffer, before the socket, before any
+     * thread: a bad file must not leave a half-started HMI behind. There is no
+     * built-in fallback wiring, on purpose. */
+    struct hmi_config conf;
+    char cerr[HMI_CFG_ERR_MAX];
+    if (hmi_config_load_file(config_path, &conf, cerr, sizeof cerr) != 0) {
+        fprintf(stderr, "hmi: config error: %s\n", cerr);
+        fprintf(stderr, "hmi: refusing to start without a valid configuration (%s)\n",
+                config_path);
+        return 7;
+    }
+
+    if (!client_id[0]) {
+        snprintf(client_id, sizeof client_id, "ypg70-hmi-%ld-%lu",
+                 (long)getpid(), (unsigned long)time(NULL));
+    }
+
     install_signals();
 
-    printf("hmi: pid=%ld session=%s client_id=%s\n", (long)getpid(), session, client_id);
-    printf("hmi: broker=%s:%d topics=%s/{set,state,availability}\n", host, port,
-           "ypg70/test/hmi/<session>");
+    printf("hmi: pid=%ld session=%s client_id=%s\n", (long)getpid(), conf.session, client_id);
+    printf("hmi: config=%s broker=%s:%d freshness=%ds enabled_outputs=%d\n",
+           config_path, conf.broker, conf.port, conf.freshness_s, conf.enabled_count);
+    for (int i = 0; i < HMI_CFG_OUTPUTS; i++) {
+        if (!conf.out[i].enabled) continue;
+        printf("hmi: output %s cmd=%s state=%s avail=%s\n", conf.out[i].label,
+               conf.out[i].cmd, conf.out[i].state,
+               conf.out[i].avail[0] ? conf.out[i].avail : "(none)");
+    }
 
     FILE *pf = fopen(pidfile, "w");
     if (pf) { fprintf(pf, "%ld\n", (long)getpid()); fclose(pf); }
@@ -404,15 +450,16 @@ int main(int argc, char **argv)
     evdev_port_set_statusbar(&ev, statusbar);
     evdev_port_attach_indev(&ev, fb.disp);
 
-    hmi_outputs_init(&g_out, session);
+    hmi_outputs_init_from_config(&g_out, &conf);
     hmi_outputs_tick(&g_out, mono_s());
 
     struct hmi_net_cfg cfg;
     memset(&cfg, 0, sizeof cfg);
-    snprintf(cfg.host, sizeof cfg.host, "%s", host);
-    snprintf(cfg.session, sizeof cfg.session, "%s", session);
+    cfg.conf = &conf;
+    snprintf(cfg.host, sizeof cfg.host, "%s", conf.broker);
+    snprintf(cfg.session, sizeof cfg.session, "%s", conf.session);
     snprintf(cfg.client_id, sizeof cfg.client_id, "%s", client_id);
-    cfg.port = port;
+    cfg.port = conf.port;
     cfg.drop_link_after = drop_after;
     cfg.verbose = verbose_net;
 
@@ -441,10 +488,17 @@ int main(int argc, char **argv)
     }
 
     {
-        const struct hmi_model *q2 = hmi_outputs_model_c(&g_out, HMI_OUTPUT_Q2);
-        printf("hmi: stopping, link=%s Q2=%s tx=%lu timeouts=%lu refused_routing=%lu\n",
-               hmi_link_text(q2), hmi_relay_text(q2), q2->commands_tx,
-               q2->pending_timeouts, g_out.rejected_routing);
+        unsigned long tx = 0, to = 0;
+        for (int i = 0; i < HMI_OUTPUT_COUNT; i++) {
+            if (!hmi_outputs_is_wired(&g_out, i)) continue;
+            const struct hmi_model *m = hmi_outputs_model_c(&g_out, i);
+            tx += m->commands_tx;
+            to += m->pending_timeouts;
+            printf("hmi: output %s link=%s state=%s\n", hmi_outputs_name(&g_out, i),
+                   hmi_link_text(m), hmi_relay_text(m));
+        }
+        printf("hmi: stopping, tx=%lu timeouts=%lu refused_routing=%lu enabled=%d\n",
+               tx, to, g_out.rejected_routing, hmi_outputs_enabled_count(&g_out));
     }
 
     /* Order: stop the worker first (it closes the socket and sends nothing),

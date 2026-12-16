@@ -41,7 +41,8 @@ OBJS      := $(patsubst %.c,$(OBJDIR)/%.o,$(ALL_SRCS))
 
 # ---- relay HMI (TASK-006) -------------------------------------------------
 HMI_SRCS   := apps/hmi/main.c apps/hmi/hmi_model.c apps/hmi/hmi_net.c apps/hmi/hmi_pal.c \
-              apps/hmi/relay_view.c apps/hmi/relay_button.c apps/hmi/hmi_outputs.c
+              apps/hmi/relay_view.c apps/hmi/relay_button.c apps/hmi/hmi_outputs.c \
+              apps/hmi/hmi_config.c
 HMI_APP    := $(BUILD)/mqtt_hmi
 HMI_OBJS   := $(patsubst %.c,$(OBJDIR)/%.o,$(HMI_SRCS))
 SHARED_OBJS := $(OBJDIR)/src/fbdev_port.o $(OBJDIR)/src/evdev_port.o \
@@ -201,6 +202,7 @@ PAGE_TEST := $(BUILD)/test_fbdev_page
 VP_TEST   := $(BUILD)/test_viewport
 RELAY_TEST := $(BUILD)/test_relay_view
 OUT_TEST   := $(BUILD)/test_outputs
+CFG_TEST   := $(BUILD)/test_config
 PREVIEW   := $(BUILD)/relay_button_preview
 HOSTLVGL_OBJS := $(patsubst third_party/lvgl/src/%.c,$(BUILD)/hostlvgl/%.o,$(LVGL_SRCS))
 
@@ -209,7 +211,7 @@ $(TEST_BIN): tests/host/test_evdev_decode.c src/evdev_decode.c src/evdev_decode.
 	@printf "host test build: %s\n" "$@"
 	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Isrc -o $@ tests/host/test_evdev_decode.c src/evdev_decode.c
 
-test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST) $(OUT_TEST)
+test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST) $(OUT_TEST) $(CFG_TEST)
 	@$(TEST_BIN)
 	@echo
 	@$(HMI_TEST)
@@ -221,6 +223,8 @@ test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST) $(OUT_TEST)
 	@$(RELAY_TEST)
 	@echo
 	@$(OUT_TEST)
+	@echo
+	@$(CFG_TEST)
 
 # Host-only visual preview of the relay button (no device, no HMI run).
 # Builds LVGL for the host once into build/hostlvgl, then renders one 480x762
@@ -233,24 +237,33 @@ preview: $(PREVIEW)
 
 $(PREVIEW): tools/relay_button_preview.c apps/hmi/relay_view.c apps/hmi/relay_view.h \
              apps/hmi/relay_button.c apps/hmi/relay_button.h \
-             apps/hmi/hmi_outputs.c apps/hmi/hmi_outputs.h $(HOSTLVGL_OBJS)
+             apps/hmi/hmi_outputs.c apps/hmi/hmi_outputs.h \
+             apps/hmi/hmi_config.c apps/hmi/hmi_config.h $(HOSTLVGL_OBJS)
 	@printf "host preview build: %s\n" "$@"
 	@$(HOSTCC) -std=gnu99 -O1 -w -Ithird_party/lvgl -Iconfig -Ithird_party/lvgl/src -Iapps/hmi \
 	    -DLV_CONF_INCLUDE_SIMPLE -o $@ tools/relay_button_preview.c apps/hmi/relay_view.c \
-	    apps/hmi/relay_button.c apps/hmi/hmi_outputs.c apps/hmi/hmi_model.c $(HOSTLVGL_OBJS) -lm
+	    apps/hmi/relay_button.c apps/hmi/hmi_outputs.c apps/hmi/hmi_model.c \
+	    apps/hmi/hmi_config.c $(HOSTLVGL_OBJS) -lm
 
 $(BUILD)/hostlvgl/%.o: third_party/lvgl/src/%.c
 	@mkdir -p $(dir $@)
 	@$(HOSTCC) -std=gnu99 -O1 -w -Ithird_party/lvgl -Iconfig -Ithird_party/lvgl/src \
 	    -DLV_CONF_INCLUDE_SIMPLE -c $< -o $@
 
+# Runtime configuration: fail-closed parsing and exact routing (TASK-017).
+$(CFG_TEST): tests/host/test_config.c apps/hmi/hmi_config.c apps/hmi/hmi_config.h
+	@mkdir -p $(BUILD)
+	@printf "host test build: %s\n" "$@"
+	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Iapps/hmi -o $@ tests/host/test_config.c apps/hmi/hmi_config.c
+
 # Sixteen-output isolation: per-output models, wired-only routing (TASK-016).
 $(OUT_TEST): tests/host/test_outputs.c apps/hmi/hmi_outputs.c apps/hmi/hmi_outputs.h \
-             apps/hmi/hmi_model.c apps/hmi/hmi_model.h
+             apps/hmi/hmi_model.c apps/hmi/hmi_model.h \
+             apps/hmi/hmi_config.c apps/hmi/hmi_config.h
 	@mkdir -p $(BUILD)
 	@printf "host test build: %s\n" "$@"
 	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Iapps/hmi -o $@ tests/host/test_outputs.c \
-	    apps/hmi/hmi_outputs.c apps/hmi/hmi_model.c
+	    apps/hmi/hmi_outputs.c apps/hmi/hmi_model.c apps/hmi/hmi_config.c
 
 # Relay button view model: state->view mapping and command gating (TASK-015).
 $(RELAY_TEST): tests/host/test_relay_view.c apps/hmi/relay_view.c apps/hmi/relay_view.h

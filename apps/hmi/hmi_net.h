@@ -18,6 +18,8 @@
 
 #include <pthread.h>
 
+#include "hmi_config.h"
+
 #define HMI_EVQ 32
 #define HMI_PAYLOAD_MAX 64
 #define HMI_SESSION_MAX 64
@@ -32,10 +34,15 @@ enum hmi_event_type {
 
 struct hmi_event {
     enum hmi_event_type type;
+    int out;                 /* which output the event belongs to, -1 for link */
     char payload[HMI_PAYLOAD_MAX];
 };
 
 struct hmi_net_cfg {
+    /* The validated configuration is the single source of topics, broker and
+     * port. Nothing here re-derives a topic from a session name any more: what
+     * the file says is exactly what is subscribed to and published to. */
+    const struct hmi_config *conf;
     char host[64];
     int port;
     char session[HMI_SESSION_MAX];
@@ -57,6 +64,7 @@ struct hmi_net {
     /* UI -> worker */
     int cmd_pending;        /* 1 = there is a command to publish */
     int cmd_on;
+    int cmd_idx;            /* which output the command belongs to */
 
     /* worker -> UI */
     struct hmi_event evq[HMI_EVQ];
@@ -77,13 +85,14 @@ void hmi_net_stop(struct hmi_net *n);
 
 /* Queues one command for transmission. Returns 1 if queued, 0 if a command is
  * already in flight or the worker is not running. Never blocks on the network. */
-int hmi_net_send_command(struct hmi_net *n, int on);
+int hmi_net_send_command(struct hmi_net *n, int idx, int on);
 
 /* Pops one event. Returns 1 if one was available, 0 otherwise. Never blocks on
  * the network (the mutex is held only for a queue operation). */
 int hmi_net_poll(struct hmi_net *n, struct hmi_event *out);
 
 /* Pushes an event into the queue (worker side, also used by the callback). */
-void hmi_net_push_event(struct hmi_net *n, enum hmi_event_type type, const char *payload, size_t len);
+void hmi_net_push_event(struct hmi_net *n, enum hmi_event_type type, int out,
+                        const char *payload, size_t len);
 
 #endif /* HMI_NET_H */

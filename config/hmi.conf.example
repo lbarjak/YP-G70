@@ -1,0 +1,91 @@
+# Relay HMI runtime configuration - SHIPPED EXAMPLE (TASK-017)
+#
+# Copy to the device and edit for the installation, then start the HMI with
+#   adb shell /data/local/tmp/mqtt_hmi --config /data/local/tmp/hmi.conf --seconds 300
+#
+# The HMI refuses to start if this file is missing or invalid. There is no
+# built-in fallback wiring and no default that enables an output: every output
+# below states `enable = yes|no` explicitly, and a disabled output must have no
+# topics at all.
+#
+# A configuration is NOT an authorisation boundary. Writing a topic here only says
+# where a message would go; whether that output may be operated is the operator's
+# decision, and only the outputs marked yes below are reachable from this panel.
+
+[global]
+broker    = 192.168.1.118
+port      = 1883
+session   = demo
+freshness = 30
+
+# Q2 is the one live output in this example: the existing demo contract, unchanged.
+# Command payload is the boolean string "true"/"false"; state/availability payloads
+# are the relay's own ("ON"/"OFF", "online"/"offline").
+[output 2]
+label   = Q2
+enable  = yes
+cmd     = ypg70/test/hmi/demo/set
+state   = ypg70/test/hmi/demo/state
+avail   = ypg70/test/hmi/demo/availability
+
+# The other fifteen slots are present and disabled. They appear on the panel as
+# UNKNOWN, cannot be commanded, and subscribe to nothing.
+[output 1]
+label  = Q1
+enable = no
+
+[output 3]
+label  = Q3
+enable = no
+
+[output 4]
+label  = Q4
+enable = no
+
+[output 5]
+label  = Q5
+enable = no
+
+[output 6]
+label  = Q6
+enable = no
+
+[output 7]
+label  = Q7
+enable = no
+
+[output 8]
+label  = Q8
+enable = no
+
+[output 9]
+label  = Q9
+enable = no
+
+[output 10]
+label  = Q10
+enable = no
+
+[output 11]
+label  = Q11
+enable = no
+
+[output 12]
+label  = Q12
+enable = no
+
+[output 13]
+label  = Q13
+enable = no
+
+[output 14]
+label  = Q14
+enable = no
+
+[output 15]
+label  = Q15
+enable = no
+
+[output 16]
+label  = Q16
+enable = no

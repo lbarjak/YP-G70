@@ -1,34 +1,38 @@
-/* Sixteen relay outputs, one model each (TASK-016).
+/* Sixteen relay outputs, one model each (TASK-016), wired by configuration
+ * (TASK-017).
  *
- * The point of this file is isolation: Q1..Q16 each own a full hmi_model, so a
- * state message for one output can never move another output's button. Only Q2
- * has a network contract (the existing demo set/state/availability topics); the
- * other fifteen are "not wired" and are *structurally* unable to change state or
- * accept a command, because every routed update checks the wired flag first.
+ * The point of this file is isolation: each output owns a full hmi_model, so a
+ * state message for one output can never move another output's button. Which
+ * outputs exist at all comes from the validated configuration: an output with
+ * `enable = no` has no topics, no link and no way to change, and every routed
+ * update checks the wired flag before touching a model.
  *
- * Nothing here invents addresses or topics. An unwired output has no topic at
- * all, not a placeholder one: if a caller asks for it, the answer is "rejected".
+ * Nothing here invents addresses or topics. An unwired output is not a
+ * placeholder for something that might arrive later: it is an output the
+ * configuration declined to enable.
  */
 #ifndef HMI_OUTPUTS_H
 #define HMI_OUTPUTS_H
 
 #include <stddef.h>
 
+#include "hmi_config.h"
 #include "hmi_model.h"
 
-#define HMI_OUTPUT_COUNT 16
-#define HMI_OUTPUT_Q2 1          /* Q1 is index 0; Q2 is index 1 */
+#define HMI_OUTPUT_COUNT HMI_CFG_OUTPUTS
 
 struct hmi_outputs {
     struct hmi_model model[HMI_OUTPUT_COUNT];
-    const char *name[HMI_OUTPUT_COUNT];   /* static strings "Q1".."Q16" */
-    int wired[HMI_OUTPUT_COUNT];          /* 1 only for the wired output(s) */
+    char name[HMI_OUTPUT_COUNT][HMI_CFG_LABEL_MAX];   /* from the config file */
+    int wired[HMI_OUTPUT_COUNT];                     /* 1 for enabled outputs */
 
     /* Diagnostics: a routed update for an unwired output is counted, never applied. */
     unsigned long rejected_routing;
 };
 
-void hmi_outputs_init(struct hmi_outputs *o, const char *session);
+/* Builds the models from a validated configuration. Every output gets a model;
+ * only the enabled ones are wired, and their labels come from the file. */
+void hmi_outputs_init_from_config(struct hmi_outputs *o, const struct hmi_config *cfg);
 
 /* NULL for an out-of-range index; never for a valid one. */
 struct hmi_model *hmi_outputs_model(struct hmi_outputs *o, int idx);
@@ -36,6 +40,7 @@ const struct hmi_model *hmi_outputs_model_c(const struct hmi_outputs *o, int idx
 
 int hmi_outputs_is_wired(const struct hmi_outputs *o, int idx);
 const char *hmi_outputs_name(const struct hmi_outputs *o, int idx);
+int hmi_outputs_enabled_count(const struct hmi_outputs *o);
 
 /* Routed updates. Each returns 1 when it was applied, 0 when the index is out of
  * range or the output is not wired (and the attempt is counted). */

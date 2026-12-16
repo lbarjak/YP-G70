@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "lvgl.h"
+#include "hmi_config.h"
 #include "hmi_outputs.h"
 #include "relay_button.h"
 #include "relay_view.h"
@@ -59,7 +60,10 @@ static void build(void)
     lv_obj_t *scr = lv_screen_active();
     lv_obj_set_style_bg_color(scr, lv_color_hex(0x101820), 0);
 
-    lv_obj_t *title = plain(scr, "Relay outputs - Q2 wired", &lv_font_montserrat_20, 0xE8EEF6);
+    char title_text[48];
+    snprintf(title_text, sizeof title_text, "Relay outputs - %d wired",
+             hmi_outputs_enabled_count(&g_out));
+    lv_obj_t *title = plain(scr, title_text, &lv_font_montserrat_20, 0xE8EEF6);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
 
     link_label = plain(scr, "ONLINE   192.168.1.118:1883", &lv_font_montserrat_14, 0x66BB6A);
@@ -85,11 +89,11 @@ static void build(void)
     lv_obj_t *el = plain(exit_btn, "EXIT", &lv_font_montserrat_20, 0xFFFFFF);
     lv_obj_center(el);
 
-    lv_obj_t *footer = plain(scr, "vp16  rx 2 tx 1 to 0  refused 0",
+    lv_obj_t *footer = plain(scr, "demo  rx 2 tx 0 to 0  refused 0",
                              &lv_font_montserrat_14, 0x6B7C93);
     lv_obj_align(footer, LV_ALIGN_TOP_MID, 0, 648);
 
-    lv_obj_t *h1 = plain(scr, "Q1, Q3-Q16: no contract - UNKNOWN and disabled by design",
+    lv_obj_t *h1 = plain(scr, "disabled outputs: no topics, UNKNOWN, cannot be commanded",
                          &lv_font_montserrat_14, 0x546E7A);
     lv_obj_align(h1, LV_ALIGN_TOP_MID, 0, 674);
 
@@ -108,13 +112,23 @@ int main(int argc, char **argv)
     lv_display_set_buffers(d, frame, NULL, sizeof(frame), LV_DISPLAY_RENDER_MODE_FULL);
     lv_display_set_flush_cb(d, flush_cb);
 
-    hmi_outputs_init(&g_out, "vp16");
+    /* Parse the shipped example, so the preview shows what actually ships. */
+    {
+        struct hmi_config cfg;
+        char err[HMI_CFG_ERR_MAX];
+        const char *path = "config/hmi.conf.example";
+        if (hmi_config_load_file(path, &cfg, err, sizeof err) != 0) {
+            fprintf(stderr, "preview: %s: %s\n", path, err);
+            return 1;
+        }
+        hmi_outputs_init_from_config(&g_out, &cfg);
+    }
     build();
 
     /* The fifteen unwired outputs get their natural view: no link, no fresh state,
      * therefore UNKNOWN and refusing - the same computation the HMI runs. */
     for (int i = 0; i < HMI_OUTPUT_COUNT; i++) {
-        if (i == HMI_OUTPUT_Q2) continue;
+        if (i == 1) continue;
         struct relay_view_in in;
         memset(&in, 0, sizeof in);
         in.confirmed = (enum relay_confirmed)g_out.model[i].relay;
@@ -144,7 +158,7 @@ int main(int argc, char **argv)
     }
 
     struct relay_view_out v = relay_view_compute(&in);
-    relay_button_apply(&g_btn[HMI_OUTPUT_Q2], &v);
+    relay_button_apply(&g_btn[1], &v);
 
     /* The hint line mirrors what the HMI would say for Q2. */
     char hint[96];

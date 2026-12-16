@@ -22,6 +22,7 @@ static int payload_is(const char *p, size_t len, const char *word)
 void hmi_model_init(struct hmi_model *m, const char *session)
 {
     memset(m, 0, sizeof *m);
+    m->stale_s = HMI_STALE_S;
     m->link = HMI_LINK_DOWN;
     m->relay = HMI_RELAY_UNKNOWN;
     if (session) {
@@ -32,6 +33,14 @@ void hmi_model_init(struct hmi_model *m, const char *session)
 }
 
 void hmi_model_set_now(struct hmi_model *m, double now) { m->now = now; }
+
+void hmi_model_set_stale(struct hmi_model *m, double seconds)
+{
+    if (!m) return;
+    if (seconds < 1.0) seconds = 1.0;
+    if (seconds > 3600.0) seconds = 3600.0;
+    m->stale_s = seconds;
+}
 
 void hmi_model_link_up(struct hmi_model *m)
 {
@@ -155,7 +164,7 @@ void hmi_model_tick(struct hmi_model *m, double now)
     }
 
     if (m->fresh_state && m->last_state_at > 0 &&
-        (now - m->last_state_at) >= HMI_STALE_S) {
+        (now - m->last_state_at) >= m->stale_s) {
         m->relay = HMI_RELAY_UNKNOWN;
         m->fresh_state = 0;
     }

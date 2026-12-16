@@ -35,6 +35,7 @@ struct hmi_model {
     enum hmi_link link;
     enum hmi_relay relay;
 
+    double stale_s;         /* freshness window; default HMI_STALE_S, from config */
     int fresh_state;        /* a state arrived since the current connect      */
     int pending;            /* command sent, waiting for confirmation          */
     double pending_deadline;
@@ -55,6 +56,11 @@ struct hmi_model {
 };
 
 void hmi_model_init(struct hmi_model *m, const char *session);
+
+/* Overrides the freshness window (TASK-017: it comes from the configuration file).
+ * Clamped to 1..3600 seconds; values outside that range are a config error, so this
+ * is a belt-and-braces clamp rather than a validation. */
+void hmi_model_set_stale(struct hmi_model *m, double seconds);
 
 /* Injected clock; call before any other transition. */
 void hmi_model_set_now(struct hmi_model *m, double now);
