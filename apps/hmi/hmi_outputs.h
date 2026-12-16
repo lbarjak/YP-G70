@@ -49,6 +49,10 @@ int hmi_outputs_link_down(struct hmi_outputs *o, int idx);
 int hmi_outputs_state(struct hmi_outputs *o, int idx, const char *payload, size_t len);
 int hmi_outputs_availability(struct hmi_outputs *o, int idx, const char *payload, size_t len);
 
+/* Invalidates every wired output: used by the sleep/lock lifecycle so that no
+ * confirmed state survives a suspension. */
+void hmi_outputs_invalidate_all(struct hmi_outputs *o);
+
 /* Ticks every model with the same clock, so pending deadlines and staleness stay
  * per-output but time stays consistent. */
 void hmi_outputs_tick(struct hmi_outputs *o, double now);

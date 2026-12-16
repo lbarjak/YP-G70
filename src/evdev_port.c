@@ -238,6 +238,38 @@ int evdev_port_init(struct evdev_port *p, const char *node, int grab,
     return 0;
 }
 
+int evdev_port_set_grab(struct evdev_port *p, int on)
+{
+    if (!p) return 0;
+    if (p->fd < 0 || p->replay) return p->grabbed;     /* replay: nothing to grab */
+
+    const int want = on ? 1 : 0;
+    if (p->grabbed == want) return p->grabbed;
+
+    if (ioctl(p->fd, EVIOCGRAB, want) < 0) {
+        fprintf(stderr, "evdev: EVIOCGRAB=%d failed: errno=%d (%s)\n", want, errno, strerror(errno));
+        return p->grabbed;
+    }
+    p->grabbed = want;
+    printf("evdev: exclusive grab %s\n", want ? "acquired" : "released");
+    return p->grabbed;
+}
+
+void evdev_port_discard_queued(struct evdev_port *p)
+{
+    if (!p) return;
+    /* Forget the half-decoded frame: a press whose release happened while we were
+     * suspended must not resume as a press. */
+    memset(&p->st, 0, sizeof p->st);
+
+    if (p->fd >= 0) {
+        struct input_event ev;
+        int drained = 0;
+        while (read(p->fd, &ev, sizeof ev) == (ssize_t)sizeof ev) drained++;
+        if (drained) printf("evdev: discarded %d queued event(s)\n", drained);
+    }
+}
+
 void evdev_port_close(struct evdev_port *p)
 {
     if (!p) return;

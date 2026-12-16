@@ -7,6 +7,8 @@ socket, before any thread starts. A missing or invalid file stops the program wi
 exit code 7 and a reason on stderr.
 
 ```bash
+# adb skips a push whose size matches the remote file; plain rm (no -f) forces it
+adb shell rm /data/local/tmp/mqtt_hmi
 adb push config/hmi.conf.example /data/local/tmp/hmi.conf
 adb shell /data/local/tmp/mqtt_hmi --config /data/local/tmp/hmi.conf --seconds 300
 ```

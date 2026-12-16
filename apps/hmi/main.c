@@ -19,6 +19,8 @@
 #include "evdev_port.h"
 #include "hmi_model.h"
 #include "hmi_config.h"
+#include "hmi_lifecycle.h"
+#include "screen_state.h"
 #include "hmi_outputs.h"
 #include "hmi_net.h"
 #include "relay_button.h"
@@ -39,6 +41,8 @@
  * missing file is a hard error. Only the device paths keep defaults, because they
  * are properties of the hardware, not of the wiring. */
 #define DEF_CONFIG "/data/local/tmp/hmi.conf"
+/* TASK-018: the cheapest screen-state signal found on this device (~2 ms, no fork). */
+#define DEF_BRIGHT "/sys/class/backlight/s5p_bl/brightness"
 
 static volatile sig_atomic_t g_stop = 0;
 static void on_signal(int sig) { (void)sig; g_stop = 1; }
@@ -88,6 +92,18 @@ static struct hmi_net g_net;
 /* LVGL hands the user pointer straight back in the event, so each button knows
  * which output it belongs to without a lookup by label text. */
 static int g_btn_index[HMI_OUTPUT_COUNT];
+
+/* TASK-018: sleep/lock lifecycle. Observation is throttled; the state machine is
+ * pure and host-tested. With --no-lifecycle the HMI behaves exactly as before. */
+/* Opt-in until the screen/keyguard transitions have been validated on the device:
+ * a detector that suspends wrongly would leave a live process drawing nothing, and
+ * "the panel went black and the app looks dead" is a worse failure than the old
+ * behaviour. --lifecycle turns it on. See docs/sleep-state.md. */
+static int g_lifecycle = 0;
+static struct screen_state g_ss;
+static enum lc_phase g_phase = LC_ACTIVE;
+static struct lc_output g_lc;
+static double g_next_screen_read;
 
 
 /* The single decision point: what one button shows and whether it accepts a tap.
@@ -194,6 +210,13 @@ static void relay_click_cb(lv_event_t *e)
 
     /* Re-check the gate here rather than trusting the button's enabled look: the
      * model can change between the touch and the handler. */
+    if (!g_lc.commands_allowed) {
+        printf("hmi: tap on %s refused (suspended: screen off or locked)\n",
+               hmi_outputs_name(&g_out, idx));
+        refresh_ui();
+        return;
+    }
+
     struct relay_view_out v = view_for(idx);
     if (!v.command_allowed) {
         printf("hmi: tap on %s refused (%s)\n", hmi_outputs_name(&g_out, idx),
@@ -254,6 +277,79 @@ static void ui_timer_cb(lv_timer_t *t)
 
     hmi_outputs_tick(&g_out, mono_s());
     refresh_ui();
+}
+
+/* --------------------------------------------------- sleep / lock lifecycle */
+
+static int all_wired_fresh(void)
+{
+    int any = 0;
+    for (int i = 0; i < HMI_OUTPUT_COUNT; i++) {
+        if (!hmi_outputs_is_wired(&g_out, i)) continue;
+        any = 1;
+        if (!hmi_outputs_model_c(&g_out, i)->fresh_state) return 0;
+    }
+    return any;      /* a config with nothing wired never becomes "fresh" */
+}
+
+/* Observes the panel and the keyguard, runs the state machine and actuates it.
+ * Called from the main loop, never from an LVGL timer: it can take ~90 ms when it
+ * polls the keyguard, and that must not land inside a render. */
+static void lifecycle_tick(struct evdev_port *ev)
+{
+    if (!g_lifecycle) return;
+
+    const double now = mono_s();
+    if (now < g_next_screen_read) return;
+    g_next_screen_read = now + 0.5;          /* ~2 ms per read, so 0.5 s is cheap */
+
+    struct lc_input in;
+    memset(&in, 0, sizeof in);
+
+    const enum ss_screen scr = ss_screen_read(&g_ss, now);
+    in.screen = (scr == SS_SCREEN_ON) ? LC_SCREEN_ON : LC_SCREEN_OFF;
+    in.lock = LC_LOCK_UNKNOWN;
+
+    if (in.screen == LC_SCREEN_ON) {
+        const enum ss_lock lk = ss_lock_read(&g_ss, now, 1.0);
+        if (lk == SS_LOCK_UNLOCKED) in.lock = LC_LOCK_UNLOCKED;
+        else if (lk == SS_LOCK_LOCKED) in.lock = LC_LOCK_LOCKED;
+    }
+    in.lock_observable = g_ss.lock_observable;
+    in.fresh_state = all_wired_fresh();
+    in.command_pending = g_net.cmd_pending;
+
+    hmi_lc_step(&g_phase, &in, &g_lc);
+
+    if (g_lc.changed) {
+        printf("hmi: lifecycle -> %s (screen=%s lock=%s observable=%d fresh=%d)\n",
+               hmi_lc_phase_name(g_lc.phase),
+               in.screen == LC_SCREEN_ON ? "on" : "off",
+               in.lock == LC_LOCK_UNLOCKED ? "unlocked" :
+               in.lock == LC_LOCK_LOCKED ? "locked" : "unknown",
+               in.lock_observable, in.fresh_state);
+
+        if (g_lc.phase != LC_ACTIVE) {
+            /* Nothing survives a suspension: no grab, no queued touch, no queued
+             * command, no confirmed state waiting to light up a screen nobody saw. */
+            evdev_port_set_grab(ev, 0);
+            evdev_port_discard_queued(ev);
+            hmi_net_cancel_command(&g_net);
+            hmi_outputs_invalidate_all(&g_out);
+        } else {
+            /* Coming back: drop whatever piled up while suspended, take the grab
+             * again and force a full redraw of the (now fresh) state. */
+            evdev_port_discard_queued(ev);
+            evdev_port_set_grab(ev, 1);
+            lv_obj_invalidate(lv_screen_active());
+        }
+        refresh_ui();
+    }
+
+    if (g_lc.discard_input) evdev_port_discard_queued(ev);
+    if (g_lc.discard_command && hmi_net_cancel_command(&g_net)) {
+        printf("hmi: pending command dropped (suspended before it left)\n");
+    }
 }
 
 /* --------------------------------------------------------------- UI layout */
@@ -333,6 +429,8 @@ static void usage(const char *argv0)
            "  --seconds N         run for N seconds then exit cleanly\n"
            "  --replay TRACE      drive input from a recorded trace\n"
            "  --no-grab           do not EVIOCGRAB the touch device\n"
+           "  --lifecycle         suspend on screen-off/lock (opt-in, see docs/sleep-state.md)\n"
+           "  --bright PATH       backlight node used as the screen-on signal\n"
            "  --fb NODE           framebuffer node (default %s)\n"
            "  --input NODE        input node (default %s)\n"
            "  --pidfile PATH      pid file (default %s)\n"
@@ -352,6 +450,7 @@ int main(int argc, char **argv)
     const char *pidfile = DEF_PIDFILE;
     const char *replay = NULL;
     const char *config_path = DEF_CONFIG;
+    const char *bright_path = DEF_BRIGHT;
     int seconds = 0;
     int grab = 1;
     int verbose_net = 0;
@@ -367,6 +466,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--replay") && i + 1 < argc) replay = argv[++i];
         else if (!strcmp(argv[i], "--no-grab")) grab = 0;
+        else if (!strcmp(argv[i], "--lifecycle")) g_lifecycle = 1;
+        else if (!strcmp(argv[i], "--bright") && i + 1 < argc) bright_path = argv[++i];
         else if (!strcmp(argv[i], "--fb") && i + 1 < argc) fb_node = argv[++i];
         else if (!strcmp(argv[i], "--input") && i + 1 < argc) input_node = argv[++i];
         else if (!strcmp(argv[i], "--pidfile") && i + 1 < argc) pidfile = argv[++i];
@@ -450,6 +551,19 @@ int main(int argc, char **argv)
     evdev_port_set_statusbar(&ev, statusbar);
     evdev_port_attach_indev(&ev, fb.disp);
 
+    ss_init(&g_ss, bright_path);
+    hmi_lc_init(&g_lc);
+    g_phase = g_lc.phase;
+    if (!g_lifecycle) {
+        /* Disabled means exactly the old behaviour: draw, hold the grab, accept
+         * commands, no observation at all. */
+        g_lc.draw_allowed = 1;
+        g_lc.grab_wanted = 1;
+        g_lc.commands_allowed = 1;
+        g_lc.require_fresh = 0;
+        g_lc.discard_input = 0;
+    }
+
     hmi_outputs_init_from_config(&g_out, &conf);
     hmi_outputs_tick(&g_out, mono_s());
 
@@ -478,9 +592,21 @@ int main(int argc, char **argv)
 
     double deadline = seconds > 0 ? mono_s() + seconds : 0.0;
 
+    printf("hmi: lifecycle=%s bright=%s\n", g_lifecycle ? "on" : "off", bright_path);
+
     while (!g_stop) {
+        lifecycle_tick(&ev);
+
+        /* LVGL timers must keep running while suspended: they are what pumps the
+         * network events into the state machine, and the resume transition waits for
+         * a fresh state that can only arrive through them. (An earlier version
+         * skipped lv_timer_handler() outright and deadlocked in RESUMING - found on
+         * the device, not in the host tests.) What must stop is *presenting*: the
+         * panel is dark or covered by the keyguard, so the framebuffer is left alone. */
         uint32_t idle = lv_timer_handler();
-        fbdev_port_present(&fb);      /* no-op in direct mode */
+        if (!g_lifecycle || g_lc.draw_allowed) {
+            fbdev_port_present(&fb);  /* no-op in direct mode */
+        }
         if (seconds > 0 && mono_s() >= deadline) break;
         if (idle == LV_NO_TIMER_READY || idle > 30) idle = 30;
         if (idle < 5) idle = 5;

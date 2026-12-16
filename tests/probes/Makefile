@@ -20,7 +20,8 @@ PROGS := glibc_matrix/glibc_matrix \
          fb_ioctl/fb_row_read \
          evdev_caps/evdev_caps \
          evdev_caps/btn_touch_caps \
-         net_dns/net_dns
+         net_dns/net_dns \
+         sleep_state/sleep_probe
 
 TARGETS := $(addprefix $(OUTDIR)/,$(notdir $(PROGS)))
 

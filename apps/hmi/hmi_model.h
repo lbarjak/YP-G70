@@ -88,6 +88,12 @@ int hmi_model_on_state(struct hmi_model *m, const char *payload, size_t len);
  * ignored. Returns 1 if it was recognised. */
 int hmi_model_on_availability(struct hmi_model *m, const char *payload, size_t len);
 
+/* Forgets everything that made the display usable: state, freshness, pending
+ * command and the timeout hint. Used when the app suspends (screen off or locked) so
+ * that nothing survives into a screen nobody was watching; the next state message
+ * from the relay is what makes the controls usable again. */
+void hmi_model_invalidate(struct hmi_model *m);
+
 /* Advances time: expires a pending command and decays a stale state. */
 void hmi_model_tick(struct hmi_model *m, double now);
 

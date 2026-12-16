@@ -30,7 +30,8 @@ tests/
     ├── test_viewport.c       status-bar viewport: mapping, clipping, boundary release
     ├── test_relay_view.c     relay button: state->view mapping and command gating
     ├── test_outputs.c        sixteen outputs: isolation, wired-only routing
-    └── test_config.c         runtime config: parsing, rejections, exact routing
+    ├── test_config.c         runtime config: parsing, rejections, exact routing
+    └── test_lifecycle.c      sleep/lock state machine: invariants, races
 ```
 
 ## Why the freestanding sources are symlinks
@@ -66,6 +67,17 @@ $ make -C tests/freestanding/hello && make -C tests/freestanding/draw \
   dependency. See `docs/mqtt.md`.
 - The host test needs the repository root as the working directory: it opens
   `tests/traces/...` by relative path (`make test` does this correctly).
+
+## Sleep/lock lifecycle tests
+
+`test_lifecycle.c` covers the state machine that decides whether the HMI may draw,
+hold the touchscreen grab and accept commands: start suspended, resume only through
+RESUMING and only with fresh feedback, suspend on screen-off *and* on a lock seen
+without a screen-off, fall back from RESUMING on a new sleep or lock, never let a
+pending command survive a suspension, the documented screen-only fallback when the
+keyguard is not observable, idempotency, and an exhaustive sweep of all 144
+(phase x screen x lock x observable x fresh x pending) combinations asserting that
+nothing is ever permitted outside ACTIVE and that RESUMING cannot be skipped.
 
 ## Configuration tests
 

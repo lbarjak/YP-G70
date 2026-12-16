@@ -42,7 +42,7 @@ OBJS      := $(patsubst %.c,$(OBJDIR)/%.o,$(ALL_SRCS))
 # ---- relay HMI (TASK-006) -------------------------------------------------
 HMI_SRCS   := apps/hmi/main.c apps/hmi/hmi_model.c apps/hmi/hmi_net.c apps/hmi/hmi_pal.c \
               apps/hmi/relay_view.c apps/hmi/relay_button.c apps/hmi/hmi_outputs.c \
-              apps/hmi/hmi_config.c
+              apps/hmi/hmi_config.c apps/hmi/hmi_lifecycle.c apps/hmi/screen_state.c
 HMI_APP    := $(BUILD)/mqtt_hmi
 HMI_OBJS   := $(patsubst %.c,$(OBJDIR)/%.o,$(HMI_SRCS))
 SHARED_OBJS := $(OBJDIR)/src/fbdev_port.o $(OBJDIR)/src/evdev_port.o \
@@ -176,8 +176,12 @@ $(SIM): tools/mqtt_relay_sim.c tests/probes/mqtt_probe/mqtt_pal_posix_nb.c
 	    third_party/mqtt-c/src/mqtt.c
 
 deploy-hmi: hmi
+	@# toolbox rm has no -f, and adb silently skips a push whose size matches the
+	@# remote file - so delete first (plain rm), push, then show the remote size.
+	-@$(ADB) shell rm $(REMOTE_HMI) 2>/dev/null || true
 	$(ADB) push $(HMI_APP) $(REMOTE_HMI)
 	$(ADB) shell chmod 755 $(REMOTE_HMI)
+	@$(ADB) shell ls -l $(REMOTE_HMI)
 
 run-hmi: deploy-hmi
 	$(ADB) shell $(REMOTE_HMI)
@@ -203,6 +207,7 @@ VP_TEST   := $(BUILD)/test_viewport
 RELAY_TEST := $(BUILD)/test_relay_view
 OUT_TEST   := $(BUILD)/test_outputs
 CFG_TEST   := $(BUILD)/test_config
+LC_TEST    := $(BUILD)/test_lifecycle
 PREVIEW   := $(BUILD)/relay_button_preview
 HOSTLVGL_OBJS := $(patsubst third_party/lvgl/src/%.c,$(BUILD)/hostlvgl/%.o,$(LVGL_SRCS))
 
@@ -211,7 +216,7 @@ $(TEST_BIN): tests/host/test_evdev_decode.c src/evdev_decode.c src/evdev_decode.
 	@printf "host test build: %s\n" "$@"
 	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Isrc -o $@ tests/host/test_evdev_decode.c src/evdev_decode.c
 
-test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST) $(OUT_TEST) $(CFG_TEST)
+test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST) $(OUT_TEST) $(CFG_TEST) $(LC_TEST)
 	@$(TEST_BIN)
 	@echo
 	@$(HMI_TEST)
@@ -225,6 +230,8 @@ test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST) $(OUT_TEST) 
 	@$(OUT_TEST)
 	@echo
 	@$(CFG_TEST)
+	@echo
+	@$(LC_TEST)
 
 # Host-only visual preview of the relay button (no device, no HMI run).
 # Builds LVGL for the host once into build/hostlvgl, then renders one 480x762
@@ -249,6 +256,14 @@ $(BUILD)/hostlvgl/%.o: third_party/lvgl/src/%.c
 	@mkdir -p $(dir $@)
 	@$(HOSTCC) -std=gnu99 -O1 -w -Ithird_party/lvgl -Iconfig -Ithird_party/lvgl/src \
 	    -DLV_CONF_INCLUDE_SIMPLE -c $< -o $@
+
+# Sleep/lock lifecycle: the state machine that gates drawing, grab and commands
+# (TASK-018).
+$(LC_TEST): tests/host/test_lifecycle.c apps/hmi/hmi_lifecycle.c apps/hmi/hmi_lifecycle.h
+	@mkdir -p $(BUILD)
+	@printf "host test build: %s\n" "$@"
+	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Iapps/hmi -o $@ tests/host/test_lifecycle.c \
+	    apps/hmi/hmi_lifecycle.c
 
 # Runtime configuration: fail-closed parsing and exact routing (TASK-017).
 $(CFG_TEST): tests/host/test_config.c apps/hmi/hmi_config.c apps/hmi/hmi_config.h

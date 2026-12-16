@@ -136,12 +136,14 @@ one, and every build of this HMI happens to be exactly 1 119 372 bytes — so th
 duplicate-size push was silently skipped and the device ran a stale binary that
 still accepted `--config` (the flag existed one build earlier).
 
-Fix and rule: remove the device copy before pushing, or verify on the device.
+Fix and rule: remove the device copy before pushing (plain `rm`, **not** `rm -f` —
+the toolbox rejects the flag and treats `-f` as a filename), or verify on the
+device. `make deploy-hmi` now does exactly this.
 
 ```bash
-adb shell rm -f /data/local/tmp/mqtt_hmi
-adb push build/mqtt_hmi /data/local/tmp/mqtt_hmi    # must print "1 file pushed"
-adb shell ls -l /data/local/tmp/mqtt_hmi
+adb shell rm /data/local/tmp/mqtt_hmi    # toolbox rm has no -f; plain rm works
+adb push build/mqtt_hmi /data/local/tmp/mqtt_hmi   # must print "1 file pushed"
+adb shell ls -l /data/local/tmp/mqtt_hmi           # size must match the local file
 ```
 
 This is exactly the class of mistake that produces a confident, wrong verification
@@ -163,7 +165,7 @@ cd ~/YP-G70
 make hmi
 
 # deploy: remove first, because adb skips same-size pushes
-adb shell rm -f /data/local/tmp/mqtt_hmi
+adb shell rm /data/local/tmp/mqtt_hmi      # no -f on this toolbox
 adb push build/mqtt_hmi /data/local/tmp/mqtt_hmi
 adb shell chmod 755 /data/local/tmp/mqtt_hmi
 

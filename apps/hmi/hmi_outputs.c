@@ -93,6 +93,14 @@ int hmi_outputs_availability(struct hmi_outputs *o, int idx, const char *payload
     return hmi_model_on_availability(&o->model[idx], payload, len);
 }
 
+void hmi_outputs_invalidate_all(struct hmi_outputs *o)
+{
+    if (!o) return;
+    for (int i = 0; i < HMI_OUTPUT_COUNT; i++) {
+        if (o->wired[i]) hmi_model_invalidate(&o->model[i]);
+    }
+}
+
 void hmi_outputs_tick(struct hmi_outputs *o, double now)
 {
     if (!o) return;

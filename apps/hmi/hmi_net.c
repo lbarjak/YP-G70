@@ -77,6 +77,16 @@ int hmi_net_send_command(struct hmi_net *n, int idx, int on)
     return queued;
 }
 
+int hmi_net_cancel_command(struct hmi_net *n)
+{
+    if (!n) return 0;
+    int had = 0;
+    pthread_mutex_lock(&n->mtx);
+    if (n->cmd_pending) { n->cmd_pending = 0; had = 1; }
+    pthread_mutex_unlock(&n->mtx);
+    return had;
+}
+
 /* ---- inbound publish ---------------------------------------------------- */
 
 static void on_publish(void **state, struct mqtt_response_publish *pub)

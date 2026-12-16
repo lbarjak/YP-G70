@@ -50,6 +50,16 @@ int evdev_port_init(struct evdev_port *p, const char *node, int grab,
 /* Releases EVIOCGRAB (if held) and closes the fd. Safe to call twice. */
 void evdev_port_close(struct evdev_port *p);
 
+/* Turns EVIOCGRAB on or off at runtime. Idempotent, and a no-op in replay mode.
+ * Returns the grab state afterwards (1 = held). Used by the sleep/lock lifecycle:
+ * releasing the grab is what lets the keyguard receive the touches it needs. */
+int evdev_port_set_grab(struct evdev_port *p, int on);
+
+/* Discards everything already queued in the driver: drops the decoder's partial
+ * frame and reads the fd until it would block. Used when the app suspends so that a
+ * touch from before the suspension cannot be replayed into the resumed UI. */
+void evdev_port_discard_queued(struct evdev_port *p);
+
 /* Installs the LVGL pointer indev that reads from this port. */
 void evdev_port_attach_indev(struct evdev_port *p, lv_display_t *disp);
 

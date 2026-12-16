@@ -87,6 +87,10 @@ void hmi_net_stop(struct hmi_net *n);
  * already in flight or the worker is not running. Never blocks on the network. */
 int hmi_net_send_command(struct hmi_net *n, int idx, int on);
 
+/* Drops a queued command that has not been published yet (sleep/lock lifecycle).
+ * Returns 1 if something was dropped. */
+int hmi_net_cancel_command(struct hmi_net *n);
+
 /* Pops one event. Returns 1 if one was available, 0 otherwise. Never blocks on
  * the network (the mutex is held only for a queue operation). */
 int hmi_net_poll(struct hmi_net *n, struct hmi_event *out);

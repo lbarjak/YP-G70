@@ -150,6 +150,17 @@ int hmi_model_on_availability(struct hmi_model *m, const char *payload, size_t l
     return 0;
 }
 
+void hmi_model_invalidate(struct hmi_model *m)
+{
+    if (!m) return;
+    m->relay = HMI_RELAY_UNKNOWN;
+    m->fresh_state = 0;
+    m->pending = 0;
+    m->pending_deadline = 0;
+    m->last_pending_timed_out = 0;
+    m->last_command_on = 0;
+}
+
 void hmi_model_tick(struct hmi_model *m, double now)
 {
     m->now = now;
