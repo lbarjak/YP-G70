@@ -6,7 +6,8 @@
 - **Device:** Samsung YP-G70, `GINGERBREAD.XXKPL`, 480×800 panel
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/release-readiness` (from `feature/skill-consolidation`, **not merged, not tagged**)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `636ec96` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 ## 1. Scope and constraints honoured
 
