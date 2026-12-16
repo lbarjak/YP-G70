@@ -319,6 +319,12 @@ These are measured or observed limits, not guesses:
    where a wrong or missing command causes harm; the PLC contact is left unloaded and
    physical switching is done by the owner.
 
+## Closed decisions
+
+Boot research, the keep-awake companion APK, display ownership, root and the
+sixteen-output question are **closed**, with the evidence and the conditions that would
+reopen each: `docs/closed-decisions.md`.
+
 ## Boot research (closed)
 
 Native Linux boot without flashing was investigated and closed: the boot ROM's primary
