@@ -289,6 +289,7 @@ first removes all authentication, the second is a privilege bypass `[P]`.
 
 ## 14. Commit
 
-Deliverable commit: the commit that adds this report and
-`tests/probes/ssh_precheck/` on `feature/android-launcher-research`. The identifier
-is recorded in the follow-up commit, because a commit cannot cite its own hash.
+Deliverable commit: `6c4d97a` on `feature/android-launcher-research` (report, probe,
+`tests/README.md`, probe Makefile, one cross-link in `docs/standalone-hmi.md`). It is
+cited by the follow-up commit that records it, because a commit cannot cite its own
+hash.
