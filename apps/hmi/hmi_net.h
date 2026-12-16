@@ -91,6 +91,11 @@ int hmi_net_send_command(struct hmi_net *n, int idx, int on);
  * Returns 1 if something was dropped. */
 int hmi_net_cancel_command(struct hmi_net *n);
 
+/* Whether a command is queued but not yet published. Takes the same mutex the
+ * worker uses; an unsynchronised read of cmd_pending from the UI thread was a data
+ * race (benign in practice, undefined in principle). */
+int hmi_net_command_pending(struct hmi_net *n);
+
 /* Pops one event. Returns 1 if one was available, 0 otherwise. Never blocks on
  * the network (the mutex is held only for a queue operation). */
 int hmi_net_poll(struct hmi_net *n, struct hmi_event *out);

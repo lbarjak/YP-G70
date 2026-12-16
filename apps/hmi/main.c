@@ -317,7 +317,7 @@ static void lifecycle_tick(struct evdev_port *ev)
     }
     in.lock_observable = g_ss.lock_observable;
     in.fresh_state = all_wired_fresh();
-    in.command_pending = g_net.cmd_pending;
+    in.command_pending = hmi_net_command_pending(&g_net);
 
     hmi_lc_step(&g_phase, &in, &g_lc);
 

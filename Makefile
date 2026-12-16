@@ -218,6 +218,7 @@ RELAY_TEST := $(BUILD)/test_relay_view
 OUT_TEST   := $(BUILD)/test_outputs
 CFG_TEST   := $(BUILD)/test_config
 LC_TEST    := $(BUILD)/test_lifecycle
+NETQ_TEST  := $(BUILD)/test_netqueue
 PREVIEW   := $(BUILD)/relay_button_preview
 HOSTLVGL_OBJS := $(patsubst third_party/lvgl/src/%.c,$(BUILD)/hostlvgl/%.o,$(LVGL_SRCS))
 
@@ -226,7 +227,7 @@ $(TEST_BIN): tests/host/test_evdev_decode.c src/evdev_decode.c src/evdev_decode.
 	@printf "host test build: %s\n" "$@"
 	@$(HOSTCC) -std=c99 -Wall -Wextra -O1 -Isrc -o $@ tests/host/test_evdev_decode.c src/evdev_decode.c
 
-test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST) $(OUT_TEST) $(CFG_TEST) $(LC_TEST)
+test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST) $(OUT_TEST) $(CFG_TEST) $(LC_TEST) $(NETQ_TEST)
 	@$(TEST_BIN)
 	@echo
 	@$(HMI_TEST)
@@ -242,6 +243,8 @@ test: $(TEST_BIN) $(HMI_TEST) $(PAGE_TEST) $(VP_TEST) $(RELAY_TEST) $(OUT_TEST) 
 	@$(CFG_TEST)
 	@echo
 	@$(LC_TEST)
+	@echo
+	@$(NETQ_TEST)
 
 # Host-only visual preview of the relay button (no device, no HMI run).
 # Builds LVGL for the host once into build/hostlvgl, then renders one 480x762
@@ -266,6 +269,18 @@ $(BUILD)/hostlvgl/%.o: third_party/lvgl/src/%.c
 	@mkdir -p $(dir $@)
 	@$(HOSTCC) -std=gnu99 -O1 -w -Ithird_party/lvgl -Iconfig -Ithird_party/lvgl/src \
 	    -DLV_CONF_INCLUDE_SIMPLE -c $< -o $@
+
+# Command queue: pending accessor and the cancellation window the lifecycle relies on
+# (TASK-021).
+$(NETQ_TEST): tests/host/test_netqueue.c apps/hmi/hmi_net.c apps/hmi/hmi_net.h \
+              apps/hmi/hmi_config.c apps/hmi/hmi_config.h \
+              third_party/mqtt-c/include/mqtt.h \
+              tests/probes/mqtt_probe/mqtt_pal_posix_nb.c
+	@mkdir -p $(BUILD)
+	@printf "host test build: %s\n" "$@"
+	@$(HOSTCC) -std=gnu99 -O1 -Wall -Wextra -Iapps/hmi -Ithird_party/mqtt-c/include \
+	    -o $@ tests/host/test_netqueue.c apps/hmi/hmi_net.c apps/hmi/hmi_config.c \
+	    third_party/mqtt-c/src/mqtt.c tests/probes/mqtt_probe/mqtt_pal_posix_nb.c -lpthread
 
 # Sleep/lock lifecycle: the state machine that gates drawing, grab and commands
 # (TASK-018).

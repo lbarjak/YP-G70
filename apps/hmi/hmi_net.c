@@ -77,6 +77,21 @@ int hmi_net_send_command(struct hmi_net *n, int idx, int on)
     return queued;
 }
 
+int hmi_net_command_pending(struct hmi_net *n)
+{
+    if (!n) return 0;
+    int pending;
+    pthread_mutex_lock(&n->mtx);
+    pending = n->cmd_pending;
+    pthread_mutex_unlock(&n->mtx);
+    return pending;
+}
+
+/* Cancellation is best-effort by nature: the worker takes the command under the same
+ * mutex, and once it has done so the publish has been issued and cannot be recalled.
+ * So "cancelled" means "not yet handed to the worker", which is the only window in
+ * which the HMI is still in control. The lifecycle relies on the state invalidation
+ * that follows, not on this call, to keep the display honest. */
 int hmi_net_cancel_command(struct hmi_net *n)
 {
     if (!n) return 0;

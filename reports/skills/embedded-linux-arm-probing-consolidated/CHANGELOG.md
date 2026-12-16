@@ -1,5 +1,18 @@
 # Changelog — embedded-linux-arm-probing
 
+## 2.0.2 — 2026-12-16 (TASK-021, final closeout)
+
+- **`dlopen()`**: the "not available to a static binary" line is now an argument
+  (`[H]`, no dynamic loader in the process) plus an explicit note that it was **never
+  attempted in this project** (`[N]`). The instruction is "do not design around it;
+  verify on the target if you must have plugins", not a claim of impossibility.
+- **Wall time vs CPU**: the cost table was already labelled wall time; the sentence
+  that followed ("without burning the CPU") was itself an unmeasured CPU claim and is
+  replaced by "blocks the caller — quote it as latency; CPU cost not measured `[N]`".
+- No other content changed; project licence is MIT from here on, which the skill does
+  not need to restate.
+
+
 ## 2.0.1 — 2026-12-16 (TASK-020, release-readiness corrections)
 
 - **`dlopen()`**: "impossible / no plugins, ever" replaced by a structural explanation

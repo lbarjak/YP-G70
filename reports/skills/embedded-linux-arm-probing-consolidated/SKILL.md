@@ -1,7 +1,7 @@
 ---
 name: embedded-linux-arm-probing
 description: "Use when probing embedded ARM Linux/Android devices."
-version: 2.0.1
+version: 2.0.2
 author: Hermes Agent
 license: MIT
 platforms: [linux]
@@ -92,10 +92,12 @@ finding and a guess.
   is a property of static linking rather than of Android `[V]`. Numeric `connect()`
   and `inet_pton()` work. Check the resolver files before writing a blocker, and do
   not generalise one image's gap into "DNS is dead on Android".
-- **`dlopen()` is not available to a static binary** `[V]` (structural: there is no
-  dynamic loader in the process, and glibc does not support static `dlopen`). Treat a
-  plugin architecture as off the table and link the code in, or ship a dynamically
-  linked binary against `bionic` — do not plan on loading `.so` files at runtime.
+- **Do not design a static binary around `dlopen()`.** A statically linked process
+  carries no dynamic loader, so there is nothing to load a shared object into — that is
+  a structural argument `[H]`, not a measurement: **we never attempted it here** `[N]`.
+  If you need plugins, ship a dynamically linked binary against Android's linker
+  (`bionic`) instead, and verify load behaviour on the target before building on it.
+  Link your code in when the answer is "no".
 - Sizes to quote: static glibc baseline ≈ 550 KB, libc feature probe ≈ 700 KB, a
   mid-size GUI library ≈ 1.1 MB. Compare with `df /data` before calling size a
   problem.
@@ -234,9 +236,10 @@ execl("/system/bin/sh", "sh", "-c", cmd, (char *)NULL);
 ## 8. Sleep, screen power and the keyguard
 
 Measured on this device `[V]`; treat the numbers as an order of magnitude, the method
-as the transferable part. **Costs below are wall-clock time, not CPU time** — a
-`dumpsys` call is mostly waiting for the service, so it blocks the calling thread
-without burning the CPU. Quote it as latency, never as load.
+as the transferable part. **The costs are wall-clock time, not CPU time.** A `dumpsys`
+call is mostly waiting on the service, so what it really does is block the caller —
+quote it as latency, never as load. How much CPU the call itself consumes was not
+measured `[N]`.
 
 | Question | Interface | Median wall time | Note |
 |---|---|---|---|

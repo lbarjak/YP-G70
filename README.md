@@ -1,11 +1,12 @@
-# YP-G70 — native applications on an obsolete Android tablet
+# YP-G70 — native applications on an obsolete Android multimedia player
 
 **Status: v1.0.0 candidate · experimental · not safety-rated.** This is a research
 and engineering record, not a product. Nothing here has been certified, and the
 safety-relevant behaviour has been validated by a human on one device, not by a test
 suite.
 
-A Samsung Galaxy S WiFi 5.0 (YP-G70, Android 2.3.6, kernel 2.6.35.7) runs native
+A Samsung Galaxy S WiFi 5.0 (YP-G70) — a 5-inch **Android multimedia player**, not a
+phone and not a tablet — with Android 2.3.6 and kernel 2.6.35.7, runs native
 statically linked ARM binaries — drawing on the framebuffer, reading the touchscreen,
 talking MQTT, with **no root, no kernel change and no bootloader work**. On top of
 that it runs an LVGL relay control panel that talks to a real PLC through MQTT and
@@ -23,7 +24,7 @@ display ownership, keep-awake, and sleep/lock behaviour all remain the framework
 
 | Component | Specification |
 |---|---|
-| Device | Samsung Galaxy S WiFi 5.0 (YP-G70), international 8 GB, XXKPL |
+| Device | Samsung Galaxy S WiFi 5.0 (YP-G70) multimedia player, international 8 GB, XXKPL |
 | SoC / CPU | Samsung S5PC110 Hummingbird, ARM Cortex-A8 @ 1 GHz, ARMv7-A |
 | RAM | 512 MB nominal, 385 576 kB reported by the kernel |
 | Display | 5-inch 480×800, 32 bpp BGRA, 480×1600 virtual (double buffered), `s3cfb` |
@@ -73,7 +74,7 @@ graph LR
   HMI -- "set: true / false" --> BROKER
   BROKER --> NR
   NR -- "coil command" --> PLC
-  PLC -- "contact state" --> NR
+  PLC -- "logical output state<br/>(Q2 bit, not a contact sensor)" --> NR
   NR -- "state: ON / OFF + availability" --> BROKER
   BROKER -- "confirmed feedback" --> HMI
 
@@ -87,7 +88,14 @@ graph LR
 
 The HMI commands **only** through the broker, and displays **only** what comes back
 as a state message. There is no optimistic path: a tap turns the button to `WAIT`
-until the PLC's own feedback says otherwise.
+until the PLC reports back.
+
+**What that feedback actually is.** The `state` payload is the PLC's *logical output*
+bit for Q2 as Node-RED reads it — what the program thinks it has set. It is **not** a
+physical contact sensor: a welded contact, a blown fuse or a missing supply would all
+still read `ON`. The optional `availability` topic says whether the bridge/relay node
+is online, **not** whether the installation is powered, healthy or safe. Nothing in
+this project senses the load side.
 
 ## Software layers
 
@@ -210,12 +218,12 @@ They are not linked here yet, on purpose: no placeholders, no broken images. See
 ## Build
 
 ```bash
-git clone <this repo> && cd YP-G70
+git clone https://github.com/lbarjak/YP-G70.git && cd YP-G70
 make build          # fetches LVGL v9.2.2 @7f07a12 and MQTT-C, builds static ARM
 make hmi            # the relay HMI (static ARM)
 make sim            # host-side relay simulator (no hardware needed)
 make stab           # display harness used for the measurements
-make test           # 376 host checks, no device required
+make test           # 391 host checks, no device required
 ```
 
 Dependencies are pinned by commit in `scripts/fetch_lvgl.sh` and
@@ -284,11 +292,22 @@ make stop-hmi
 On the panel: `EXIT` shuts down cleanly. The 4×4 grid shows sixteen outputs; **only
 Q2 is wired**, the other fifteen are `UNKNOWN` and refuse taps by design.
 
-Without a broker, the simulator can stand in for the relay on the host:
+### The simulator
+
+`build/mqtt_relay_sim` is a host-side stand-in for the relay. It needs a **reachable
+MQTT broker** (it does not run one) and it must be used with **its own isolated,
+non-actuator session**:
 
 ```bash
-./build/mqtt_relay_sim --session demo --state OFF --heartbeat 2
+# isolated session, host-side fake relay - nothing on the plant can hear this
+./build/mqtt_relay_sim --session selftest --state OFF --heartbeat 2
+adb shell /data/local/tmp/mqtt_hmi --config /data/local/tmp/hmi.selftest.conf --seconds 120
 ```
+
+**Never point the simulator at the demo session while the real Q2 is wired.** The demo
+topics are routed to the live, unloaded Q2 command node; a simulated `state` published
+there would look like real feedback, and the operator would be reading fiction. The
+simulator is for the decoder, the UI and the network path — not for the plant.
 
 ## Known limitations
 
@@ -297,10 +316,11 @@ These are measured or observed limits, not guesses:
 1. **Only one output has been tested end-to-end.** Sixteen slots exist and the
    per-output isolation is unit-tested, but exactly one (Q2) has ever talked to real
    hardware.
-2. **The display is not ours.** Android's compositor keeps the panel; the app is a
-   co-tenant. Display ownership is not obtainable from user space on this SoC
-   generation, and the project makes no claim that root would change that
-   (untested — it was never rooted).
+2. **The display is not ours.** Measured on this unit: Android's compositor keeps the
+   panel and repaints over a native app, so the app is a co-tenant. That is the extent
+   of the evidence — display ownership was never obtained from user space here, and
+   whether root would change it was never tested (the device was never rooted). Treat
+   "needs kernel work" as the working assumption, not as a measured result.
 3. **Keep-awake needs a companion activity** holding `SCREEN_BRIGHT_WAKE_LOCK`. That
    APK was designed and never built (it needs the Android SDK, which this project
    deliberately avoids). The panel can still time out.
@@ -327,16 +347,20 @@ reopen each: `docs/closed-decisions.md`.
 
 ## Boot research (closed)
 
-Native Linux boot without flashing was investigated and closed: the boot ROM's primary
-source is soldered `OM` strapping, the SD slot is only a fallback channel, USB boot is
-vendor-documented as debug/reprogramming only, and `kexec` is not compiled into the
-running kernel and would need root. Reasoning and evidence:
-`docs/boot-research-conclusion.md`.
+Native Linux boot without flashing was investigated and closed. What is **verified**:
+`kexec_load` is the `sys_ni_syscall` stub on this kernel (`CONFIG_KEXEC` off), the SD
+card is the boot ROM's fallback channel rather than its first choice, and USB boot is
+documented by the vendor as debug/reprogramming only. What is **inference from primary
+documents**: the resistor-strapped `OM` boot source and the secure-boot chain — no
+bootloader binary was ever obtained for this variant, so no SBL behaviour was measured
+directly. Reasoning and evidence: `docs/boot-research-conclusion.md`.
 
 ## Root, variants and recovery
 
 Rooting is neither assumed nor attempted. The device runs the official XXKPL 2.3.6
-build; the public exploit class is statically closed on it. Details, variant warnings
+build, and the exploit route used by the public tooling is **statically closed** on it
+(verified by disassembling the shipped libraries, not by running an exploit). Details,
+variant warnings
 (`G70ZCKPA` is **not** a substitute for `G70XXKPL/SER`) and the approval-gated
 recovery plan are in `docs/root-and-recovery.md`.
 
@@ -355,12 +379,9 @@ recovery plan are in `docs/root-and-recovery.md`.
 
 ## Licensing
 
-**No project licence has been chosen yet.** There is deliberately no `LICENSE` file:
-selecting one is the owner's decision, and this project will not pick one by accident.
-Until that decision exists, treat the repository as "all rights reserved" by default
-and ask before reusing it.
-
-Third-party components keep their own licences and are all permissive:
+The project is **MIT** — see [`LICENSE`](LICENSE), copyright 2026 Barják László, the
+project owner. Third-party components keep their **own** licences; the MIT text in
+`LICENSE` does not relicense any of them:
 
 | Component | Licence | How it is used |
 |---|---|---|
