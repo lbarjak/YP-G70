@@ -156,6 +156,30 @@ The tap was delivered by the decoder, refused by the gate, and **no command was
 published** (`tx=0`). That is the "never optimistic" rule observed on hardware, not
 just in a unit test.
 
+**5.5 The refusal is visible, not just logged**
+
+Frames sampled during that run show the button in its refused form, and the
+read-back confirms it:
+
+- the button reads `Q2` / `UNKNOWN` on a **muted gray** fill, visibly dimmed
+  compared with the saturated green/red/amber states;
+- the fill measures `#6E7980` — LVGL's disabled recolor of `#546E7A`, constant for
+  14 consecutive frames and distinct from all four palette colours;
+- the hint line reads `no confirmation yet - command refused`;
+- the footer reads `session vp15 rx 0 dup 0 tx 0 timeouts 0` — nothing was
+  received, nothing was sent;
+- the status bar above is intact.
+
+So the operator sees *why* the control is inert, and the device log proves the
+refusal was not cosmetic: zero commands left the process.
+
+**5.6 The toggle repeats consistently**
+
+A second sampled run (different simulator configuration) shows the same sequence
+independently: `#C62828` OFF for the first five frames, then `#2E7D32` ON for the
+remaining eight, with a single torn frame at the transition. Two runs, two
+directions, same result.
+
 ## 6. NOT TESTED / interrupted
 
 | Item | Status |
