@@ -1,7 +1,7 @@
 ---
 name: embedded-linux-arm-probing
 description: "Use when probing embedded ARM Linux/Android devices."
-version: 2.0.0
+version: 2.0.1
 author: Hermes Agent
 license: MIT
 platforms: [linux]
@@ -86,12 +86,16 @@ finding and a guess.
   `clock_gettime`, `time`, `open/read/write`, `fopen/fgets`,
   `pthread_create/join`, `pthread_mutex`, `signal`+`raise`, `nanosleep`, `socket`,
   `stat`, `ioctl`, `mmap/munmap`.
-- **Name-failure, not folklore.** `getaddrinfo()` failed on this image because there
-  is no `/etc/resolv.conf` and no NSS modules `[V]`; a static binary cannot load NSS
-  plugins at all, which is a property of static linking, not of Android. Numeric
-  `connect()` and `inet_pton()` work. Do not generalise one image's resolver gap into
-  "DNS is dead on Android".
-- `dlopen()` is impossible in a static build `[V]` — no plugins, ever.
+- **Name-failure, not folklore.** `getaddrinfo()` failed on **this image** `[V]`: no
+  `/etc/resolv.conf`, no `/etc/nsswitch.conf`, no NSS modules. Beyond that image, a
+  *static* binary cannot load NSS plugins at runtime (same reason as `dlopen`), which
+  is a property of static linking rather than of Android `[V]`. Numeric `connect()`
+  and `inet_pton()` work. Check the resolver files before writing a blocker, and do
+  not generalise one image's gap into "DNS is dead on Android".
+- **`dlopen()` is not available to a static binary** `[V]` (structural: there is no
+  dynamic loader in the process, and glibc does not support static `dlopen`). Treat a
+  plugin architecture as off the table and link the code in, or ship a dynamically
+  linked binary against `bionic` — do not plan on loading `.so` files at runtime.
 - Sizes to quote: static glibc baseline ≈ 550 KB, libc feature probe ≈ 700 KB, a
   mid-size GUI library ≈ 1.1 MB. Compare with `df /data` before calling size a
   problem.
@@ -219,8 +223,10 @@ execl("/system/bin/sh", "sh", "-c", cmd, (char *)NULL);
 - **A full 480×800 frame copy costs 6.5 ms isolated and 14–16 ms sustained** on s3cfb
   `[V]`; the *reason* (contention with scan-out rather than bandwidth) is a hypothesis
   `[H]`. Budget: 1 Hz ≈ free, 5 Hz ≈ +6 % CPU, 25 Hz ≈ +28 % `[V]`.
-- **Display ownership is not obtainable from user space** on this class of SoC; root
-  would not change that `[V]`. Behave as a co-tenant.
+- **Display ownership was not obtainable from user space** on this device `[V]`:
+  the compositor keeps the panel whatever a native app writes. Whether *root* would
+  change that was never tested `[N]` — do not reassert it as fact, and do not plan a
+  feature that depends on either answer. Behave as a co-tenant.
 - **Put every new object file in every link line** that uses the port — both the app
   source list and the shared-object list. A `viewport.o` added to one and not the
   other fails at link time with an error that points at the wrong place `[V]`.
@@ -229,9 +235,10 @@ execl("/system/bin/sh", "sh", "-c", cmd, (char *)NULL);
 
 Measured on this device `[V]`; treat the numbers as an order of magnitude, the method
 as the transferable part. **Costs below are wall-clock time, not CPU time** — a
-`dumpsys` call is mostly waiting for the service.
+`dumpsys` call is mostly waiting for the service, so it blocks the calling thread
+without burning the CPU. Quote it as latency, never as load.
 
-| Question | Interface | Median cost | Note |
+| Question | Interface | Median wall time | Note |
 |---|---|---|---|
 | panel lit? | `/sys/class/backlight/<drv>/brightness` | **≈2 ms**, 18 samples | no fork; `shell` can read |
 | display state | `dumpsys power` → `mPowerState` | **≈62 ms** | fork + exec + binder |

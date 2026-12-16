@@ -112,7 +112,9 @@ $(APP): $(OBJS) $(PAGE_OBJ)
 third_party/mqtt-c/include/mqtt.h:
 	./scripts/fetch_mqtt_c.sh
 
-$(MQTT_OBJ): third_party/mqtt-c/src/mqtt.c third_party/mqtt-c/include/mqtt.h
+# Depend on the fetched header, not on the .c: in a fresh clone neither exists yet and
+# a missing normal prerequisite is a hard error before the fetch rule can run.
+$(MQTT_OBJ): third_party/mqtt-c/include/mqtt.h
 hmi: $(HMI_APP)
 
 $(HMI_APP): $(HMI_OBJS) $(SHARED_OBJS) $(PAGE_OBJ) $(LVGL_OBJS) $(MQTT_OBJ)
@@ -315,7 +317,8 @@ $(OBJDIR)/src/main.o $(OBJDIR)/src/fbdev_port.o $(OBJDIR)/src/evdev_port.o \
 $(OBJDIR)/src/evdev_decode.o $(OBJDIR)/src/evdev_replay.o $(OBJDIR)/src/viewport.o: \
     config/lv_conf.h third_party/lvgl/lv_version.h
 
-$(HMI_OBJS): config/lv_conf.h third_party/lvgl/lv_version.h apps/hmi/hmi_model.h apps/hmi/hmi_net.h
+$(HMI_OBJS): config/lv_conf.h third_party/lvgl/lv_version.h \
+             third_party/mqtt-c/include/mqtt.h apps/hmi/hmi_model.h apps/hmi/hmi_net.h
 $(STAB_OBJS): config/lv_conf.h third_party/lvgl/lv_version.h src/fbdev_port.h src/fbdev_page.h
 
 deploy: build

@@ -50,6 +50,11 @@ struct lc_output {
     int changed;            /* phase changed during this call */
 };
 
+/* Whether the input port may take EVIOCGRAB at startup. With the lifecycle on the
+ * answer is always 0: the screen state has not been observed yet, and a grab held
+ * over a lock screen blocks its unlock. The lifecycle acquires it on ACTIVE. */
+int hmi_lc_initial_grab(int grab_requested, int lifecycle_on);
+
 /* Starts in SUSPENDED: the first tick has to prove the screen is usable. */
 void hmi_lc_init(struct lc_output *out);
 

@@ -20,6 +20,12 @@ static int usable(const struct lc_input *in)
     return in->lock == LC_LOCK_UNLOCKED;
 }
 
+int hmi_lc_initial_grab(int grab_requested, int lifecycle_on)
+{
+    if (!grab_requested) return 0;
+    return lifecycle_on ? 0 : 1;
+}
+
 void hmi_lc_init(struct lc_output *out)
 {
     memset(out, 0, sizeof *out);

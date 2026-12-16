@@ -1,186 +1,377 @@
-# Samsung YP-G70 – Native Linux Revival
+# YP-G70 — native applications on an obsolete Android tablet
 
-Giving obsolete Android hardware a second life.
+**Status: v1.0.0 candidate · experimental · not safety-rated.** This is a research
+and engineering record, not a product. Nothing here has been certified, and the
+safety-relevant behaviour has been validated by a human on one device, not by a test
+suite.
 
-## Motivation
+A Samsung Galaxy S WiFi 5.0 (YP-G70, Android 2.3.6, kernel 2.6.35.7) runs native
+statically linked ARM binaries — drawing on the framebuffer, reading the touchscreen,
+talking MQTT, with **no root, no kernel change and no bootloader work**. On top of
+that it runs an LVGL relay control panel that talks to a real PLC through MQTT and
+Node-RED, and refuses to command anything the PLC has not confirmed.
 
-Many older Android devices become obsolete because of
-software limitations rather than hardware failures.
+## Why
 
-This project explores how to reuse such devices as
-native Linux application platforms, initially without
-replacing their original kernel or rooting them.
-
-The Samsung Galaxy S WiFi 5.0 (YP-G70) is our first
-reference device.
+Old Android hardware usually dies of software, not of hardware. This project asks a
+narrow question: with the stock firmware untouched, how much of a *native application
+platform* can such a device become? The answer turned out to be "enough for a real
+control panel", with three limits that are documented rather than worked around —
+display ownership, keep-awake, and sleep/lock behaviour all remain the framework's.
 
 ## Hardware
 
 | Component | Specification |
 |---|---|
-| Device | Samsung YP-G70 |
-| SoC | Samsung S5PC110 Hummingbird |
-| CPU | ARM Cortex-A8, 1 GHz |
-| Architecture | ARMv7-A |
-| RAM | 512 MB nominal, 376.5 MiB visible |
-| Display | 5-inch, 480 x 800 |
-| Framebuffer | 32-bit BGRA, double buffered |
-| Touchscreen | Cypress CYTMA340 |
-| Internal storage | 8 GB |
-| External storage | microSD |
-| Wireless | Wi-Fi, Bluetooth |
-| Original OS | Android 2.3.6 |
-| Linux kernel | 2.6.35.7 |
+| Device | Samsung Galaxy S WiFi 5.0 (YP-G70), international 8 GB, XXKPL |
+| SoC / CPU | Samsung S5PC110 Hummingbird, ARM Cortex-A8 @ 1 GHz, ARMv7-A |
+| RAM | 512 MB nominal, 385 576 kB reported by the kernel |
+| Display | 5-inch 480×800, 32 bpp BGRA, 480×1600 virtual (double buffered), `s3cfb` |
+| Touch | Cypress CYTMA340, `/dev/input/event5`, Type A multi-touch |
+| Storage | 8 GB eMMC (HSMMC ch0), microSD (ch2) |
+| Wireless | BCM4329 Wi-Fi (SDIO, ch3), Bluetooth |
+| OS / kernel | Android 2.3.6 / Linux 2.6.35.7 (`armeabi-v7a`, API 10) |
+| Framebuffer node | `/dev/graphics/fb0` (there is no `/dev/fb0`) |
 
-## Verified achievements
+## What is actually demonstrated
 
-- [x] ADB communication
-- [x] Hardware discovery
-- [x] Native ARM executable
-- [x] Direct Linux system calls
-- [x] Framebuffer read access
-- [x] Framebuffer write access
-- [x] Memory-mapped framebuffer access
-- [x] Touchscreen event access
-- [x] Interactive drawing application
-- [x] Operation without root privileges
-- [x] Compatible C standard library (static glibc 2.43)
-- [ ] LVGL integration
-- [ ] Independent graphical environment
-- [ ] Network applications
-- [ ] Standalone Linux system
-
-## Proof of concept
-
-The initial experiments use freestanding C programs
-without libc, Java or the Android SDK.
-
-| Source | Purpose |
+| Capability | Evidence |
 |---|---|
-| hello.c | Native ARM execution |
-| draw.c | Interactive touchscreen drawing |
-| mmap_test.c | Memory-mapped framebuffer and RGB test |
+| Static ARM binaries run on the stock kernel, no root | ✅ measured, `reports/TASK-001…003` |
+| Framebuffer read/write, geometry, double buffering | ✅ measured, `reports/TASK-004` |
+| Touch decoding for a Type A panel that lies about `BTN_TOUCH` | ✅ measured + owner-validated, `reports/TASK-003` |
+| LVGL 9.2.2 rendering at a bounded refresh rate | ✅ measured, `reports/TASK-006/007` |
+| **480×762 viewport** that leaves the Android status bar intact | ✅ proven by hashing the strip in both framebuffer pages, `reports/TASK-014` |
+| MQTT HMI with confirmed-state-only semantics | ✅ owner-validated against the real PLC, `reports/TASK-015/017` |
+| **One** output (Q2) wired end-to-end; 15 slots present but disabled | ✅ `reports/TASK-016` |
+| Runtime configuration that fails closed | ✅ device-verified refusals, `reports/TASK-017` |
+| Sleep/lock lifecycle | ⚠️ opt-in; the resume path is owner-validated, automatic idle sleep and repeated cycles are **not** `reports/TASK-018` |
 
-## LVGL smoke application
+The panel, the keyguard and the physical relay are confirmed by a human. Everything
+else is measured from the host by reading the framebuffer back and by unit tests.
 
-`src/main.c` is an interactive LVGL application built on top of the verified
-framebuffer and touchscreen access: header, library version, running uptime,
-a large PRESS ME button with a press counter, RESET and EXIT.
+## Architecture
 
-    make build          # fetch LVGL v9.2.2 (pinned) and build statically
-    make test           # host unit test of the touch event decoder
-    make verify         # run on the device 8 s and read the frame back
-    make run            # run interactively (Ctrl-C = clean shutdown)
+```mermaid
+graph LR
+  subgraph device["YP-G70 · Android 2.3.6"]
+    HMI["mqtt_hmi<br/>LVGL 480×762"]
+    FB["/dev/graphics/fb0"]
+    EV["/dev/input/event5"]
+    COMP["Android compositor<br/>(status bar, keyguard)"]
+    HMI --> FB
+    EV --> HMI
+    COMP -. "owns the panel,<br/>repaints its own regions" .-> FB
+  end
 
-Layout of the work:
+  subgraph net["Local network"]
+    BROKER["MQTT broker<br/>192.168.1.118:1883"]
+    NR["Node-RED<br/>routing + logic"]
+    PLC["Siemens LOGO!<br/>Q2 relay (unloaded)"]
+  end
 
-| Path | Content |
-|---|---|
-| `src/` | application, framebuffer port, evdev port, event decoder |
-| `config/lv_conf.h` | LVGL configuration |
-| `scripts/fetch_lvgl.sh` | reproducible LVGL download at a pinned commit |
-| `tools/` | framebuffer read-back and raw-to-PNG transcription |
-| `tests/` | freestanding probes (TASK-001), capability probes, host unit test |
-| `docs/lvgl-build.md` | toolchain, LVGL pin, licences, build details |
-| `docs/visual-test.md` | exact start/stop commands for the human verification |
+  HMI -- "set: true / false" --> BROKER
+  BROKER --> NR
+  NR -- "coil command" --> PLC
+  PLC -- "contact state" --> NR
+  NR -- "state: ON / OFF + availability" --> BROKER
+  BROKER -- "confirmed feedback" --> HMI
 
-The panel and the touchscreen can only be confirmed by a person; see
-`docs/visual-test.md`. Everything else is verified from the host by reading the
-framebuffer back and by unit tests.
+  classDef dev fill:#0f2b3d,stroke:#4fc3f7,stroke-width:2px,color:#e6f5ff
+  classDef net fill:#1f2a13,stroke:#9ccc65,stroke-width:2px,color:#f1f8e9
+  classDef plc fill:#3a1f13,stroke:#ffb74d,stroke-width:2px,color:#fff3e0
+  class HMI,FB,EV,COMP dev
+  class BROKER,NR net
+  class PLC plc
+```
 
-## Relay HMI application
+The HMI commands **only** through the broker, and displays **only** what comes back
+as a state message. There is no optimistic path: a tap turns the button to `WAIT`
+until the PLC's own feedback says otherwise.
 
-`apps/hmi/` is a separate native application for one simulated relay (`Q2`):
-LVGL UI on the framebuffer, MQTT over Wi-Fi, confirmed-state-only display.
+## Software layers
 
-    make hmi            # device binary (static ARM)
-    make sim            # host-side relay simulator
-    ./build/mqtt_relay_sim --session demo --state OFF --heartbeat 2
-    make deploy-hmi && adb shell /data/local/tmp/mqtt_hmi --session demo
+```mermaid
+graph TD
+  APP["apps/hmi<br/>main.c · grid · click gating"]
+  VIEW["relay_view · relay_button<br/>state → colour + word"]
+  MODEL["hmi_model · hmi_outputs<br/>per-output confirmed state"]
+  LIFE["hmi_lifecycle · screen_state<br/>sleep / keyguard"]
+  NET["hmi_net<br/>worker thread, MQTT-C"]
+  CFG["hmi_config<br/>validated runtime wiring"]
+  LVGL["LVGL 9.2.2 (pinned)"]
+  FBDEV["fbdev_port · viewport<br/>shadow buffer, 5 Hz"]
+  EVDEV["evdev_port · evdev_decode<br/>Type A decoding, EVIOCGRAB"]
+  KERN["kernel: s3cfb · evdev"]
 
-Topics live under `ypg70/test/hmi/<session>/{set,state,availability}`; controls
-stay disabled until a fresh confirmed state arrives; no command is ever replayed.
-See `docs/hmi.md`.
+  CFG --> APP
+  APP --> VIEW
+  APP --> MODEL
+  APP --> NET
+  APP --> LIFE
+  VIEW --> LVGL
+  MODEL --> VIEW
+  LVGL --> FBDEV
+  EVDEV --> APP
+  FBDEV --> KERN
+  EVDEV --> KERN
 
-## Display behaviour
+  classDef app fill:#202a44,stroke:#7986cb,stroke-width:2px,color:#e8eaf6
+  classDef lv fill:#1b3a2f,stroke:#4db6ac,stroke-width:2px,color:#e0f2f1
+  classDef os fill:#2e1f2e,stroke:#ba68c8,stroke-width:2px,color:#f3e5f5
+  class APP,VIEW,MODEL,LIFE,NET,CFG app
+  class LVGL,FBDEV,EVDEV lv
+  class KERN os
+```
 
-The panel is owned by the Android compositor, which keeps drawing over whatever
-a native app puts into fb0. The framebuffer port writes either directly (default)
-or, with `--display shadow`, through a coherent full-frame shadow buffer presented
-at a bounded rate. Costs, page handling and the measured Android takeover are in
-`docs/display.md`.
+## Sleep / lock lifecycle (opt-in, `--lifecycle`)
 
-    make stab && make deploy-stab
-    make run-stab SECONDS=15          # shadow mode, bounded runtime
-    make run-stab SHADOW=0            # legacy direct mode
-    make stop-stab
+```mermaid
+stateDiagram-v2
+  [*] --> SUSPENDED
+  SUSPENDED --> RESUMING : screen on AND keyguard gone
+  RESUMING --> ACTIVE : fresh confirmed state
+  RESUMING --> SUSPENDED : screen off / locked / unknown
+  ACTIVE --> SUSPENDED : screen off (≤0.5 s) or locked (≤1 s)
+
+  note right of SUSPENDED
+    no drawing, EVIOCGRAB released,
+    queued input dropped, pending
+    command cancelled, states invalidated
+  end note
+  note right of ACTIVE
+    drawing, grab held, commands
+    allowed - only with confirmed,
+    fresh feedback
+  end note
+```
+
+Why it exists: while the app holds `EVIOCGRAB` the keyguard cannot receive the touch
+it needs. Releasing the grab on sleep/lock is what keeps the device usable. Its
+**trigger** transitions are not yet verified (§Limitations).
+
+## Development workflow
+
+```mermaid
+graph LR
+  OWNER["Owner<br/>direction · hardware validation"]
+  GPT["ChatGPT<br/>architecture · review"]
+  HERMES["Hermes Agent<br/>implementation · tests · docs"]
+  GH["GitHub<br/>feature branch per task"]
+  REPO["reports/TASK-NNN_*.md<br/>evidence, labels, commit id"]
+
+  OWNER -- "task spec<br/>tasks/TASK-NNN.md" --> GPT
+  GPT -- "clarified spec" --> HERMES
+  HERMES -- "branch + report + tests" --> GH
+  GH -- "push, no merge" --> GPT
+  GPT -- "review, next task" --> OWNER
+  HERMES --> REPO
+  OWNER -. "physical tests:<br/>tap, sleep, wake, unlock" .-> HERMES
+
+  classDef human fill:#3e2723,stroke:#ff8a65,stroke-width:2px,color:#fbe9e7
+  classDef ai fill:#1a237e,stroke:#7986cb,stroke-width:2px,color:#e8eaf6
+  classDef gh fill:#212121,stroke:#b0bec5,stroke-width:2px,color:#eceff1
+  class OWNER human
+  class GPT,HERMES ai
+  class GH,REPO gh
+```
+
+Every task ends in a report with a labelled test matrix — **VERIFIED** (measured),
+**HUMAN VALIDATION REQUIRED** (only a person can see it), **FAILED**, **NOT TESTED** —
+and a commit id. Branches are pushed and never merged without the owner's decision.
+
+## Photos
+
+Owner-supplied photographs are **pending**. When they arrive, place them at:
+
+| File | Content | Notes |
+|---|---|---|
+| `docs/images/yp-g70-hmi.jpg` | front: the device running the HMI | the status bar must be visible above the panel |
+| `docs/images/yp-g70-back.jpg` | rear of the device | **redact the serial number** before publishing; strip EXIF |
+
+Then add to this section:
+
+```markdown
+![HMI on the device](docs/images/yp-g70-hmi.jpg)
+![Rear of the device](docs/images/yp-g70-back.jpg)
+```
+
+They are not linked here yet, on purpose: no placeholders, no broken images. See
+`docs/images/README.md` for the redaction checklist.
+
+## Prerequisites
+
+- Linux host with `make`, `git`, `python3`
+- ARM cross toolchain: `arm-linux-gnueabi-gcc` (tested with 15.2.0)
+- `adb` with the device authorised
+- Network access on first build (LVGL and MQTT-C are fetched at pinned commits)
+- An MQTT broker reachable from the device, and something that speaks to the relay
+
+## Build
+
+```bash
+git clone <this repo> && cd YP-G70
+make build          # fetches LVGL v9.2.2 @7f07a12 and MQTT-C, builds static ARM
+make hmi            # the relay HMI (static ARM)
+make sim            # host-side relay simulator (no hardware needed)
+make stab           # display harness used for the measurements
+make test           # 376 host checks, no device required
+```
+
+Dependencies are pinned by commit in `scripts/fetch_lvgl.sh` and
+`scripts/fetch_mqtt_c.sh`; the build fetches them on demand.
+
+## Deploy
+
+```bash
+adb shell rm /data/local/tmp/mqtt_hmi     # toolbox rm has no -f
+adb push build/mqtt_hmi /data/local/tmp/mqtt_hmi   # must print "1 file pushed"
+adb shell chmod 755 /data/local/tmp/mqtt_hmi
+adb shell ls -l /data/local/tmp/mqtt_hmi           # size must match the local file
+```
+
+`adb push` **skips a file whose size and mtime match** the remote copy — static
+binaries often come out the same size twice, so a stale build can look current.
+`make deploy-hmi` performs exactly this sequence.
+
+Everything is installed under `/data/local/tmp/`. Nothing touches the system
+partition, the bootloader or the kernel.
+
+## Configure
+
+The HMI has **no built-in wiring**: broker, port, which outputs exist, their labels
+and their exact topics come from a validated file. A missing or invalid file stops the
+program (exit 7) before it opens the panel or a socket.
+
+```bash
+adb push config/hmi.conf.example /data/local/tmp/hmi.conf
+```
+
+```ini
+[global]
+broker    = 192.168.1.118
+port      = 1883
+session   = demo
+freshness = 30
+
+[output 2]
+label  = Q2
+enable = yes
+cmd    = ypg70/test/hmi/demo/set
+state  = ypg70/test/hmi/demo/state
+avail  = ypg70/test/hmi/demo/availability
+
+[output 1]
+label  = Q1
+enable = no
+```
+
+Full grammar, rejection list and rationale: `docs/hmi-config.md`.
+
+## Run and stop
+
+```bash
+# bounded run, 5 minutes
+adb shell /data/local/tmp/mqtt_hmi --config /data/local/tmp/hmi.conf --seconds 300
+
+# same, with the opt-in sleep/lock lifecycle
+adb shell /data/local/tmp/mqtt_hmi --config /data/local/tmp/hmi.conf --lifecycle --seconds 300
+
+# stop from the host at any time
+make stop-hmi
+```
+
+On the panel: `EXIT` shuts down cleanly. The 4×4 grid shows sixteen outputs; **only
+Q2 is wired**, the other fifteen are `UNKNOWN` and refuse taps by design.
+
+Without a broker, the simulator can stand in for the relay on the host:
+
+```bash
+./build/mqtt_relay_sim --session demo --state OFF --heartbeat 2
+```
+
+## Known limitations
+
+These are measured or observed limits, not guesses:
+
+1. **Only one output has been tested end-to-end.** Sixteen slots exist and the
+   per-output isolation is unit-tested, but exactly one (Q2) has ever talked to real
+   hardware.
+2. **The display is not ours.** Android's compositor keeps the panel; the app is a
+   co-tenant. Display ownership is not obtainable from user space on this SoC
+   generation, and the project makes no claim that root would change that
+   (untested — it was never rooted).
+3. **Keep-awake needs a companion activity** holding `SCREEN_BRIGHT_WAKE_LOCK`. That
+   APK was designed and never built (it needs the Android SDK, which this project
+   deliberately avoids). The panel can still time out.
+4. **Sleep/lock lifecycle is opt-in and partly unverified.** The resume path is
+   owner-validated after a manual sleep; automatic idle sleep, keyguard-locked
+   suspension and repeated cycles are not. Detection is polled: up to 0.5 s for
+   screen-off, up to 1 s for the keyguard, and each keyguard poll blocks the UI for
+   ~90 ms.
+5. **A change-only relay can leave the HMI waiting.** After a resume the buttons stay
+   `UNKNOWN` until the relay publishes a *new* state; a relay that only publishes on
+   change will leave the panel inert until something changes.
+6. **Partial restoration on exit is expected.** Android repaints only what it marks
+   dirty; pressing Home forces a full repaint. The app deliberately does not restore a
+   framebuffer snapshot.
+7. **Not safety-rated.** This is a prototype. It must not be used to control anything
+   where a wrong or missing command causes harm; the PLC contact is left unloaded and
+   physical switching is done by the owner.
 
 ## Boot research (closed)
 
-Native Linux boot without flashing internal flash was investigated across
-TASK-010…013 and is closed: the boot ROM's primary source is resistor-strapped,
-the SD slot is only a fallback channel, USB boot is debug-only by vendor
-documentation, and `kexec` is not compiled into the running kernel and would need
-root. See `docs/boot-research-conclusion.md`.
+Native Linux boot without flashing was investigated and closed: the boot ROM's primary
+source is soldered `OM` strapping, the SD slot is only a fallback channel, USB boot is
+vendor-documented as debug/reprogramming only, and `kexec` is not compiled into the
+running kernel and would need root. Reasoning and evidence:
+`docs/boot-research-conclusion.md`.
 
 ## Root, variants and recovery
 
-Rooting is not assumed and not attempted. The device is an 8 GB international
-YP-G70 on the official XXKPL 2.3.6 build; the exploit routes are almost certainly
-patched in that build, and root would not buy display ownership in any case.
-Identity, variants, download mode, firmware provenance and the approval-gated plan
-are in `docs/root-and-recovery.md` and `reports/TASK-008_root_research.md`.
+Rooting is neither assumed nor attempted. The device runs the official XXKPL 2.3.6
+build; the public exploit class is statically closed on it. Details, variant warnings
+(`G70ZCKPA` is **not** a substitute for `G70XXKPL/SER`) and the approval-gated
+recovery plan are in `docs/root-and-recovery.md`.
 
-## Development environment
+## Repository map
 
-- Ubuntu 26.04
-- GCC ARM cross-compiler 15.2.0
-- ADB
+| Path | Content |
+|---|---|
+| `apps/hmi/` | relay HMI: models, config, network, LVGL layer |
+| `src/` | smoke application, framebuffer port, evdev port, decoder, viewport |
+| `config/` | `lv_conf.h`, `hmi.conf.example` |
+| `tools/` | framebuffer read-back, raw→PNG, relay simulator, host preview |
+| `tests/` | host unit tests, traces, device probes |
+| `docs/` | hardware, display, touch, HMI, config, sleep, build notes |
+| `reports/` | one report per task, with evidence labels and commit ids |
+| `tasks/` | the task specifications this project was built from |
 
-Example build:
+## Licensing
 
-    arm-linux-gnueabi-gcc \
-        -march=armv7-a -marm \
-        -Os -static -nostdlib -fno-pie -no-pie \
-        -fno-stack-protector \
-        -o hello hello.c
+**No project licence has been chosen yet.** There is deliberately no `LICENSE` file:
+selecting one is the owner's decision, and this project will not pick one by accident.
+Until that decision exists, treat the repository as "all rights reserved" by default
+and ask before reusing it.
 
-Deployment:
+Third-party components keep their own licences and are all permissive:
 
-    adb push hello /data/local/tmp/hello
-    adb shell chmod 755 /data/local/tmp/hello
-    adb shell /data/local/tmp/hello
+| Component | Licence | How it is used |
+|---|---|---|
+| LVGL 9.2.2 (pinned `7f07a12`) | MIT | linked into the static binaries |
+| MQTT-C (pinned) | MIT | linked into the HMI |
+| Montserrat font subsets | SIL OFL 1.1 | compiled into LVGL builds |
+| Linux kernel headers | GPL-2.0 with syscall exception | compile-time only, nothing linked |
 
-## Potential applications
+Details and obligations: `docs/THIRD_PARTY.md`.
 
-- Home automation control panels
-- MPD music controllers
-- Embedded graphical interfaces
-- Network monitoring terminals
-- Educational Linux development platforms
+## Credits
 
-## Long-term vision
-
-Develop a reusable methodology for converting obsolete
-Android devices into useful native Linux application
-platforms.
-
-Generalization will follow practical experience with
-multiple devices rather than premature abstraction.
-
-## Development methodology
-
-This project is developed through human and AI
-collaboration.
-
-- Human: project direction and hardware validation
-- ChatGPT: architecture, supervision and code review
-- Hermes Agent: implementation, testing and documentation
-
-## Safety
-
-The original firmware and kernel remain unchanged
-during the initial development phase.
-
-Rooting, bootloader modifications and partition writes
-require explicit approval.
+- Samsung S5PC110 boot documentation and the `OSLL/boots` artefacts for the boot
+  research.
+- The LVGL and MQTT-C projects, both MIT.
+- The project owner, who designed the tasks, ran every physical test, and kept the
+  scope honest.
+- Built with **Hermes Agent** (implementation, tests, documentation) under
+  **ChatGPT** supervision, in a three-party workflow where the human is the only one
+  allowed to touch the hardware.

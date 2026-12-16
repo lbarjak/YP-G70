@@ -538,8 +538,16 @@ int main(int argc, char **argv)
     }
     fbdev_port_print(&fb);
 
+    /* With the lifecycle enabled, do not take the grab at startup: the screen state
+     * has not been verified yet, and a grab held over a lock screen blocks its
+     * unlock. The lifecycle acquires it on the first ACTIVE transition instead. */
+    const int initial_grab = hmi_lc_initial_grab(grab, g_lifecycle);
+    if (g_lifecycle && grab) {
+        printf("evdev: initial grab deferred to the lifecycle (screen state unverified)\n");
+    }
+
     struct evdev_port ev;
-    if (evdev_port_init(&ev, input_node, grab, replay) != 0) {
+    if (evdev_port_init(&ev, input_node, initial_grab, replay) != 0) {
         fprintf(stderr, "hmi: input port failed\n");
         fbdev_port_close(&fb);
         return 4;

@@ -52,6 +52,12 @@ int main(void)
     check(out.require_fresh == 1, "init requires fresh feedback");
     check(out.discard_input == 1, "init drops queued input");
 
+    printf("== the startup grab is deferred while the lifecycle is on ==\n");
+    check(hmi_lc_initial_grab(1, 1) == 0, "lifecycle on: no grab before the screen is verified");
+    check(hmi_lc_initial_grab(1, 0) == 1, "lifecycle off: grab at startup, as before");
+    check(hmi_lc_initial_grab(0, 1) == 0, "--no-grab stays no-grab with the lifecycle on");
+    check(hmi_lc_initial_grab(0, 0) == 0, "--no-grab stays no-grab with it off");
+
     printf("== resuming needs a proven unlock AND fresh feedback ==\n");
     {
         struct lc_input in = in_make(LC_SCREEN_ON, LC_LOCK_UNLOCKED, 1, 0, 0);
