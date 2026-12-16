@@ -3,9 +3,10 @@
 **Task:** a small native daemon that starts/stops/reports the relay HMI over Wi-Fi
 MQTT, using the existing `hmi_launch`, with no arbitrary command surface.
 **Branch:** `feature/mqtt-control-daemon` (from `feature/android-launcher-research`
-`e98ae1b`; not merged, not tagged).
-**Commit:** `2233490` (deliverable: daemon, tests, docs, report), cited by the
-follow-up commit that records it — a commit cannot cite its own hash.
+`e98ae1b`), fast-forwarded into `production` at closeout.
+**Status:** **closed** — owner validation passed (2026-12-16).
+**Commits:** `2233490` (deliverable), `235a641` (its identifier), plus the closeout
+commit that records this section (cited in the commit after it).
 
 ## 1. What was built
 
@@ -77,8 +78,12 @@ the HMI's log has no `command … queued` line in any TASK-024 run (checked per 
 | 3.18 | no listening socket | **VERIFIED** — the daemon has exactly one socket fd (inode 19559); `/proc/net/tcp` shows it as `state=01` (ESTABLISHED) to `192.168.1.118:1883`; the only LISTEN entry on the device is adbd's |
 | 3.19 | file permissions | **VERIFIED** — `hmi.conf`, `hmi_ctld.log`, `.pid`, `.run`, `.ready`, `.launch.lock` all `-rw-------`; `hmi.conf` was `-rw-rw-rw-` before `make fix-perms` |
 | 3.20 | idle CPU and memory | **VERIFIED** — 50 ms loop: **0.80 % of one core** (own) / 1.08 % with children over 60 s; RSS **340 kB**; the first draft at a 20 ms loop measured 1.48 % / 1.78 % and was changed because of it |
-| 3.21 | physical USB unplug during a real MQTT start/stop | **HUMAN VALIDATION REQUIRED** — steps in §8 |
-| 3.22 | real HMI start/stop against the plant | **HUMAN VALIDATION REQUIRED** — the bench used the isolated session only |
+| 3.21 | MQTT `start` with the USB cable out | **VERIFIED `[O]`** — owner: the HMI started successfully from an MQTT command without the cable |
+| 3.22 | physical PLC Q2 control from the panel after the MQTT start | **VERIFIED `[O]`** — owner: switching Q2 works |
+| 3.23 | MQTT `stop`, then `start` again, all wireless | **VERIFIED `[O]`** — owner: both succeeded |
+| 3.24 | 50 ms processing loop | **ACCEPTED `[O]`** — owner accepts the measured idle cost (0.80 % of one core) and the ~50 ms command pickup |
+| 3.25 | one USB start per boot as the boot solution | **ACCEPTED `[O]`** — owner accepts this as the documented limitation |
+| 3.26 | behaviour during a Wi-Fi / broker outage | **NOT TESTED `[N]`** — the owner did not report this step; the daemon's backoff and the state topic's staleness are implemented and host/bench-tested, but the physical outage was never exercised |
 
 ## 4. Commands executed (representative)
 
@@ -145,9 +150,9 @@ No secrets are committed.
    replay path (the one that repeats a command behind the operator's back) and the
    daemon clears the retained copy on refusal, but a retained command published while
    the daemon is connected behaves like a normal one. Documented, not hidden.
-2. **The daemon needs one USB start after each boot.** Stock non-root Android 2.3.6
-   has no legitimate boot trigger for a `shell`-uid process (TASK-023 §7). Wi-Fi then
-   works without the cable.
+2. **The daemon needs one USB start after each boot** — accepted by the owner on
+   2026-12-16. Stock non-root Android 2.3.6 has no legitimate boot trigger for a
+   `shell`-uid process (TASK-023 §7). Wi-Fi then works without the cable.
 3. **No command queue, by design.** A command published while the daemon is
    disconnected is lost, not replayed; the state topic shows the truth instead.
 4. **Rate limit window is 0.5 s and per-process.** A burst that arrives inside one
@@ -162,10 +167,30 @@ No secrets are committed.
    measurement at subscribe time.
 8. **One broker, one daemon, one HMI.** No TLS, no credentials, no multi-device
    coordination.
-9. **Physical validation is not done**: the whole matrix ran over USB ADB with the
-   daemon already running, not with the cable pulled after a reboot.
+9. **Physical validation is partial**: the agent's matrix ran over USB ADB; the owner
+   then confirmed MQTT start/stop and Q2 control **with the cable out** (§8), but the
+   Wi-Fi/broker outage step was not exercised and stays `[N]`.
 
-## 8. Owner validation steps (physical)
+## 8. Owner validation result (2026-12-16)
+
+Physical validation is **done** for the parts the owner exercised, recorded here as
+`[O]` because the agent cannot see the panel, the relay or the cable:
+
+- the HMI **started from an MQTT command with the USB cable out** — no PC, no USB;
+- the **physical PLC Q2 relay** could be switched from the panel afterwards;
+- MQTT **`stop` and a subsequent `start`** both succeeded over Wi-Fi;
+- the **50 ms processing loop is accepted** (idle cost 0.80 % of one core, ~50 ms
+  command pickup);
+- **one USB `make start-ctld` per boot is accepted** as the documented limitation.
+
+Not validated, and deliberately **not** marked verified:
+
+- **Wi-Fi / broker outage behaviour** (step 5 below). The owner did not report it.
+  The implementation retries with 1→30 s backoff, keeps supervising locally, and the
+  retained state topic simply stops being refreshed (so it ages while the daemon is
+  unreachable); but none of that has been observed physically. It stays `[N]`.
+
+The steps below remain the checklist if that last item is ever exercised:
 
 1. `make start-ctld`, then unplug USB.
 2. From a phone or another machine: `mosquitto_pub -h 192.168.1.118 -t 'ypg70/hmi/set'
@@ -173,8 +198,9 @@ No secrets are committed.
    'ypg70/hmi/state'` must show `state=stopped`.
 3. `… -m 'start'` → the HMI must come back on the panel with a live link line.
 4. `… -m 'status'` → `state=running pid=… uptime_s=…`.
-5. Pull the device's Wi-Fi (or the broker's power): the state must go stale/offline
-   within the keep-alive; commands during the outage must not be replayed afterwards.
+5. **Not done:** pull the device's Wi-Fi (or the broker's power): the state must go
+   offline within the keep-alive; commands during the outage must not be replayed
+   afterwards. **[N]**
 6. Report the panel observations and any delay you notice.
 
 ## 9. Device state at the end of the session
@@ -188,7 +214,8 @@ No secrets are committed.
 
 ## 10. Proposed next steps
 
-1. Owner runs §8; the physical unplug result then closes the last open row.
+1. §8 is closed except the outage step; run it if the behaviour during a Wi-Fi or
+   broker outage ever needs to be asserted rather than reasoned about.
 2. Broker ACLs before any use beyond the bench (a separate task: it is a Node-RED/
    broker-side change, out of scope here).
 3. If a **boot-time** start is still wanted, it needs an explicit decision about root

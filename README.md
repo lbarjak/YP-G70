@@ -332,6 +332,11 @@ launcher (never optimistic), and the daemon opens no listening port. **The broke
 has no authentication: anyone who can reach it can start or stop the HMI** — see
 `docs/mqtt-control-daemon.md` before using it beyond the bench.
 
+Owner-validated on 2026-12-16: the HMI started from MQTT with the **USB cable out**,
+the PLC's Q2 relay could then be switched from the panel, and MQTT `stop` plus a
+second `start` worked — all wireless. One USB `make start-ctld` per boot is the
+accepted limitation; behaviour during a Wi-Fi/broker outage remains unverified.
+
 ### The simulator
 
 `build/mqtt_relay_sim` is a host-side stand-in for the relay. It needs a **reachable

@@ -199,14 +199,16 @@ resulting modes.
 | `offline` on availability, no heartbeats | the daemon is gone. `make status-ctld`, then `make start-ctld` over USB. |
 | commands ignored, availability `online` | the daemon is connected but refusing: the state topic carries `error=…`. A retained command clears itself after one refusal. |
 | HMI running but the daemon dead | the HMI keeps running (it is a separate detached process); `make stop-hmi` over USB stops it. |
-| the broker is down | the daemon retries with 1, 2, 4, … 30 s backoff and keeps supervising locally; the HMI is unaffected. |
+| the broker is down | the daemon retries with 1, 2, 4, … 30 s backoff and keeps supervising locally; the HMI is unaffected. **Not physically validated:** this row is the implemented behaviour, not an observation (`[N]` in the TASK-024 report). |
 
 ## Limitations
 
-- **Boot is still manual.** After a reboot the daemon must be started once over USB
-  (`make start-ctld`); nothing on stock, non-root Android 2.3.6 can start a `shell`-uid
-  process at boot (measured in `reports/TASK-023_android_launcher_research.md`). Wi-Fi
-  then works without the cable.
+- **Boot is still manual — accepted by the owner (2026-12-16).** After a reboot the
+  daemon must be started once over USB (`make start-ctld`); nothing on stock, non-root
+  Android 2.3.6 can start a `shell`-uid process at boot (measured in
+  `reports/TASK-023_android_launcher_research.md`). Wi-Fi then works without the cable.
+  Owner-validated on the same date: MQTT `start` with the USB cable out, Q2 switched
+  from the panel afterwards, MQTT `stop` and a second `start`, all wireless.
 - **One daemon, one HMI, one broker.** No TLS, no credentials, no topic aliasing.
 - **A command is not a guarantee.** `start` reports `state=running` only after the
   launcher confirmed the startup; a broker-side delivery failure leaves the old state
