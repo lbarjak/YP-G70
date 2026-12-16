@@ -5,7 +5,8 @@
 - **Date:** 2026-12-16 (CET)
 - **Repository:** https://github.com/lbarjak/YP-G70
 - **Branch:** `feature/final-release` (from `feature/release-readiness`, **not merged, not tagged**)
-- **Report commit:** `__COMMIT__`
+- **Report commit:** `1b03d06` (the commit that introduced this report; the
+  follow-up commit only replaces this placeholder with the identifier)
 
 Owner approval covers the MIT licence and the project closeout. It does **not** cover
 the merge: the working rules require explicit merge approval, so this task stops before
