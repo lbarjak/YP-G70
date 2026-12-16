@@ -6,8 +6,9 @@ Android 2.3.6, with Wi-Fi MQTT.
 tagged).
 **Status:** **closed** — owner validation passed (2026-12-16), fast-forwarded
 into `production`.
-**Report commits:** `5bcd708`, then `66ef69f`, `9282eb4`; the owner-validation
-result and the closeout were added in the merge commit's predecessor.
+**Report commits:** `5bcd708` (report), `66ef69f`, `9282eb4` (fresh check),
+`eb9c2db` (owner validation + closeout); cited here by the commit that follows it,
+because a commit cannot cite its own hash.
 
 ## 1. Objective and scope
 
