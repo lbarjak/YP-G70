@@ -4,8 +4,10 @@
 Android 2.3.6, with Wi-Fi MQTT.
 **Branch:** `feature/standalone-hmi` (from `production` `90b35c5`; not merged, not
 tagged).
-**Report commit:** `5bcd708`, with the fresh-checkout row and the device-state
-section added in the follow-up commits that record it.
+**Status:** **closed** — owner validation passed (2026-12-16), fast-forwarded
+into `production`.
+**Report commits:** `5bcd708`, then `66ef69f`, `9282eb4`; the owner-validation
+result and the closeout were added in the merge commit's predecessor.
 
 ## 1. Objective and scope
 
@@ -128,17 +130,19 @@ production, PLC or Node-RED topic was used, and the simulator log contains **no
 | 6.12 | Stale record (dead pid) | **VERIFIED** — `status` → `STALE record for pid=99999`, exit **3**; `stop` → `not running; removing stale record`, exit 1; `start` prints `removing stale record` and starts |
 | 6.13 | Forged record pointing at pid 1 (same pid, matching start time, our exe path) while an HMI holds the lock | **VERIFIED** — `pid 1 is a different process - refusing to touch it`, exit **3**; `init` still alive, HMI still running; with the genuine record restored, the same pid stops cleanly |
 | 6.14 | Wi-Fi MQTT without USB networking | **VERIFIED** — device interface `eth0 192.168.1.189`, broker `192.168.1.118:1883`; the detached HMI logged `LINK_UP` and then every `AVAILABILITY`/`STATE` heartbeat, while the simulator published 119 states |
-| 6.15 | Physical USB unplug, panel behaviour, keyguard after a detached exit | **HUMAN VALIDATION REQUIRED** — steps in `docs/standalone-hmi.md` §Owner validation |
+| 6.14b | Real relay Q2 over the real wiring, cable out | **VERIFIED `[O]`** — owner: after the physical unplug, Q2 could be switched from the panel and the final confirmed state shown on the HMI was correct |
+| 6.15 | Physical USB unplug after a detached start | **VERIFIED `[O]`** — owner: with the cable physically unplugged the HMI keeps working |
 | 6.16 | Reboot survival / persistence | **N/A by task definition** — nothing is persistent; after a reboot nothing restarts the HMI |
 | 6.17 | HMI started by hand (without the launcher) while a detached instance runs | **NOT TESTED** — a direct start bypasses the lock by design; documented as a limitation, not as a guarantee |
 
 ## 7. Errors and limitations
 
-1. **`adb shell` exit is not `USB unplugged`.** The mechanism that makes the
-   process survive is a new session with no controlling terminal, plus closed
-   inherited descriptors; that is proven for a lost shell and for a restarted adb
-   server, and *plausible but unproven* for a physical unplug. The owner must
-   confirm; this report does not claim it.
+1. **`adb shell` exit is not `USB unplugged`** — it was, however, a good proxy:
+   the owner physically unplugged the cable and the HMI kept running and kept
+   controlling Q2 (§10). The mechanism is a new session with no controlling
+   terminal plus closed inherited descriptors; that is now measured for a lost
+   shell, a restarted adb server and a physical unplug. It has been observed once,
+   with one cable, on one device — not across a reboot or a re-enumeration storm.
 2. **A direct `adb shell /data/local/tmp/mqtt_hmi …` bypasses duplicate
    prevention**, because the lock is taken by the HMI only through the launcher's
    inherited fd. The supported interface is `hmi_launch` / `make start-hmi`.
@@ -175,6 +179,9 @@ production, PLC or Node-RED topic was used, and the simulator log contains **no
 - Two platform traps cost real time and are now documented: the pty at fd 16 that
   makes `adb shell` hang on a detached child, and the fact that this `adb shell`
   always returns 0 (so host commands must echo `$?` from the device).
+- The feature is closed: the agent-verifiable half was measured here, and the
+  owner confirmed the half that needs eyes and a live relay — unplug survival, Q2
+  switching and a correct final confirmed state (§10).
 
 ## 9. Commands executed (representative)
 
@@ -202,12 +209,28 @@ make start-hmi && make status-hmi && make log-hmi LOG_LINES=4 && make stop-hmi
 ./scripts/fresh_check.sh                         # fresh clone: build, tests, clean tree
 ```
 
-## 10. Owner validation steps
+## 10. Owner validation result (2026-12-16)
 
-See `docs/standalone-hmi.md` §Owner validation steps: Wi-Fi operation with the
-cable out, five-minute unplug survival, `EXIT` while detached, reconnect and
-`make status-hmi` / `make log-hmi`, and a keyguard check to confirm the touchscreen
-is not held by a dead process.
+Physical validation is **done**. The owner's observation, recorded here as an
+`[O]` result because the agent cannot see the panel or touch the relay:
+
+- after the **physical USB unplug**, the HMI **kept working** — the panel stayed
+  live and the Wi-Fi link stayed up;
+- the **PLC's Q2 relay could be switched** from the panel with the cable out;
+- the **final confirmed state** shown by the HMI was **correct**, i.e. it came from
+  the relay's own `state` message, not from the command that was sent.
+
+This closes the one item the agent could not test (matrix row 6.15) and adds the
+end-to-end result over the real wiring (row 6.14b). It does **not** close:
+
+- `EXIT` while detached and the keyguard/unlock check from
+  `docs/standalone-hmi.md` §Owner validation steps — those were not reported, so
+  they stay open as `[N]`;
+- the switch colours and gradients: untouched by this task, and unchanged by the
+  closure commit.
+
+No safety certification is implied: "the relay switched correctly once, on the
+bench" is evidence, not a certification.
 
 ## 11. Device state at the end of the session
 
@@ -221,10 +244,12 @@ is not held by a dead process.
 
 ## 12. Proposed next steps
 
-1. Owner runs §10 and reports the panel/keyguard observations.
-2. If unplug survival holds, add the observed result to this report and to the
-   README's limitations list (the sentence "USB unplug unproven" then becomes a
-   measurement).
-3. Decide whether a second instance started by hand should also be refused. Doing
+1. If the owner wants the remaining two items closed, report `EXIT` while detached
+   and the keyguard check; they are the only owner-only checks still open (they
+   are not rows in the matrix, so the matrix has no `HUMAN VALIDATION REQUIRED`
+   entry left).
+2. Decide whether a second instance started by hand should also be refused. Doing
    that needs the HMI itself to acquire the lock, which conflicts with the
    launcher's inherited-fd design — worth a design note before code.
+3. Repeat the unplug observation at least once on a different cable/port before
+   treating it as a property of the platform rather than of one bench session.

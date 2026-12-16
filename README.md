@@ -308,9 +308,12 @@ make stop-hmi                  # SIGTERM, identity-checked before any kill
 ```
 
 A second instance is refused through a kernel `flock` held by the HMI itself; a
-stale pid record can never become a signal for an unrelated process. Design,
-state files, exit codes and the owner's physical validation steps:
-`docs/standalone-hmi.md`.
+stale pid record can never become a signal for an unrelated process.
+
+Owner-validated on 2026-12-16: after a **physical USB unplug** the HMI kept
+running and kept controlling the PLC's Q2 relay, and the final confirmed state on
+the panel was correct. Design, state files, exit codes and the remaining owner
+checks: `docs/standalone-hmi.md`.
 
 ### The simulator
 

@@ -93,10 +93,10 @@ inside the device shell and parses it. A failed start is a failed make target.
 
 ## Limitations
 
-- **`adb shell` going away is not `USB unplugged`.** The process has its own
-  session and no controlling terminal, and it survived an `adb kill-server` /
-  `start-server` cycle, but physical unplug survival is **HUMAN VALIDATION
-  REQUIRED** - see below.
+- **`adb shell` going away is not `USB unplugged`** - but the owner has now
+  unplugged the cable on the bench and the HMI kept working, kept its Wi-Fi link
+  and kept controlling Q2 (2026-12-16, see below). One observation, one cable, one
+  device: evidence, not a platform guarantee.
 - **Wi-Fi is required** for MQTT: the device has no network over USB here
   (`eth0` = the Wi-Fi interface, `192.168.1.189`). If Wi-Fi drops, the HMI keeps
   running and reconnects; the panel shows `OFFLINE` and refuses commands.
@@ -112,18 +112,24 @@ inside the device shell and parses it. A failed start is a failed make target.
   (`docs/display.md`), and Android may still blank the screen after 10 minutes
   (`docs/closed-decisions.md`).
 
-## Owner validation steps (physical)
+## Owner validation (physical, 2026-12-16)
+
+**Observed by the owner after a physical USB unplug:** the HMI kept running, the
+PLC's `Q2` relay could be switched from the panel, and the final confirmed state
+shown on the screen was correct. Steps 1-2 of the list below are therefore closed;
+steps 3-5 (`EXIT` while detached, reconnect/history, keyguard) have not been
+reported and stay open.
 
 The agent cannot do any of these; each produces evidence the launcher cannot.
 
-1. **Wi-Fi operation without ADB**
+1. **Wi-Fi operation without ADB** — closed 2026-12-16 (owner observation)
    ```bash
    make start-hmi                     # note the printed pid
    make stop-hmi                      # then start again and unplug the USB cable
    ```
    Watch the panel: the grid, `Q2` and the link line must keep working, and the
    simulator's state changes must keep arriving with the cable out.
-2. **Unplug survival**
+2. **Unplug survival** — closed 2026-12-16 (owner observation: HMI kept working, Q2 switched, final confirmed state correct)
    With the HMI started and the USB cable removed for at least five minutes, the
    panel must still show a live `ONLINE` link line with fresh state. Nothing on
    the panel should freeze or go gray.
