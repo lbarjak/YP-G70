@@ -300,7 +300,7 @@ Deliverable commit: `6c4d97a` on `feature/android-launcher-research` (report, pr
 cited by the follow-up commit that records it, because a commit cannot cite its own
 hash.
 
-Closeout: the commit adding this section's status line marks the task closed; the
-follow-up commit that records the closeout identifier is the final commit of the
-task. No owner hardware validation was required, because the task changed nothing
-on the device and its recommendation (option 2) was taken up by TASK-024.
+Closeout commit: `648e1d3` on `production` (status line and this section); recorded
+by the follow-up commit that cites it. No owner hardware validation was required,
+because the task changed nothing on the device and its recommendation (option 2)
+was taken up by TASK-024.
