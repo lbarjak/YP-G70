@@ -3,7 +3,13 @@
 **Task:** can the owner start the existing `hmi_launch` from a home-screen icon on
 stock Android 2.3.6, without a PC or USB — ideally after a reboot?
 **Branch:** `feature/android-launcher-research` (from `production` `36117dc`;
-investigation only, no merge, no tag).
+investigation only, no merge, no tag), fast-forwarded into `production`.
+**Status:** **closed** (2026-12-17). The investigation deliverable was complete
+with `6c4d97a` and its identifier record `777330c`; no hardware validation was
+needed for a read-only investigation. Its ranked option 2 (a wireless start/stop
+control path) was implemented in TASK-024 as an MQTT control daemon rather than
+the unix-socket variant, and TASK-024 was itself closed after owner validation.
+Closeout commit cited in §14.
 **Result:** no legitimate icon-only path exists on this build. The blockers are
 measured, not guessed: an APK's child runs as the app's uid, that uid has no
 framebuffer or input access, `/data` is mounted `nosuid`, and the app cannot write
@@ -293,3 +299,8 @@ Deliverable commit: `6c4d97a` on `feature/android-launcher-research` (report, pr
 `tests/README.md`, probe Makefile, one cross-link in `docs/standalone-hmi.md`). It is
 cited by the follow-up commit that records it, because a commit cannot cite its own
 hash.
+
+Closeout: the commit adding this section's status line marks the task closed; the
+follow-up commit that records the closeout identifier is the final commit of the
+task. No owner hardware validation was required, because the task changed nothing
+on the device and its recommendation (option 2) was taken up by TASK-024.
